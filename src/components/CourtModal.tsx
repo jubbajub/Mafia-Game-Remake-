@@ -70,7 +70,8 @@ export const CourtModal: React.FC<CourtModalProps> = ({
                     : 'bg-[#1a1a1a] text-[#666] border-[#444] cursor-not-allowed'
                 }`}
               >
-                2. Star-Anwalt engagieren ({formatMoney(court.lawyerCost)}) — 65% Freispruch
+                2. Star-Anwalt engagieren ({formatMoney(court.lawyerCost)}) —{' '}
+                {court.hasConsigliere ? '85% Freispruch (Consigliere!)' : '65% Freispruch'}
               </button>
               <button
                 type="button"

@@ -4,22 +4,38 @@ import { drawLocationScene } from '../canvas/pixelArt';
 import {
   CARS,
   GANG_ROLES,
+  GOOD_IDS,
+  GOODS,
+  HIDEOUT_UPGRADES,
   INVESTMENT_INTEREST_RATE,
   LOAN_DEADLINE_ROUNDS,
   LOAN_INTEREST_RATE,
   LOCATIONS,
+  SPECIALISTS,
   WEAPONS,
 } from '../game/constants';
 import {
+  advanceContracts,
   formatMoney,
   getCar,
   getCombatPower,
   getMaxCargo,
   getRank,
+  getTotalGoods,
   getWeapon,
+  hasSpecialist,
+  hasUpgrade,
   randInt,
 } from '../game/engine';
-import type { CombatEnemy, GameState, LocationId, Player } from '../game/types';
+import type {
+  CombatEnemy,
+  GameState,
+  GoodId,
+  HeistPlanState,
+  LocationId,
+  Player,
+  PriceTrend,
+} from '../game/types';
 
 interface LocationModalProps {
   state: GameState;
@@ -32,8 +48,24 @@ interface LocationModalProps {
     extra?: (s: GameState) => GameState
   ) => void;
   onStartCombat: (enemy: CombatEnemy) => void;
+  onStartHeistPlan: (plan: HeistPlanState) => void;
   onOpenCasino: () => void;
   onTriggerArrest: (charge: string, baseSentence: number) => void;
+}
+
+function trendLabel(trend: PriceTrend): { text: string; cls: string } {
+  switch (trend) {
+    case 'boom':
+      return { text: 'BOOM ↑↑', cls: 'text-[#A9FF9F]' };
+    case 'up':
+      return { text: '↑', cls: 'text-[#A9FF9F]' };
+    case 'low':
+      return { text: 'TIEF ↓↓', cls: 'text-[#75CEC8]' };
+    case 'down':
+      return { text: '↓', cls: 'text-[#C46C71]' };
+    default:
+      return { text: '—', cls: 'text-[#7B7B7B]' };
+  }
 }
 
 export const LocationModal: React.FC<LocationModalProps> = ({
@@ -42,6 +74,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onClose,
   onUpdatePlayer,
   onStartCombat,
+  onStartHeistPlan,
   onOpenCasino,
   onTriggerArrest,
 }) => {
@@ -55,9 +88,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   const car = getCar(player.carId);
   const weapon = getWeapon(player.weaponId);
   const maxCargo = getMaxCargo(player);
+  const usedCargo = getTotalGoods(player);
   const territory = state.territories[locationId];
   const owner = territory ? state.players.find((p) => p.id === territory.ownerId) : null;
   const parsedAmount = Math.max(50, Math.floor(Number(amountInput) || 0));
+
+  const buyableGoods = GOOD_IDS.filter((id) => GOODS[id].buyAt.includes(locationId));
+  const sellableGoods = GOOD_IDS.filter((id) => GOODS[id].sellAt.includes(locationId));
+
+  const hasLawyer = hasSpecialist(player, 'lawyer');
+  const hasAccountant = hasSpecialist(player, 'accountant');
+  const bribeMult = (hasLawyer ? 0.7 : 1) * (state.worldEffect?.bribeDiscount ? 0.75 : 1);
 
   useEffect(() => {
     let tick = 0;
@@ -90,6 +131,95 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     setFeedback({ text, tone });
   };
 
+  const getBuyPrice = (id: GoodId) => {
+    const q = state.market.goods[id];
+    if (id === 'whisky' && locationId === 'station') return Math.round(q.buy * 1.12);
+    return q.buy;
+  };
+
+  const getSellPrice = (id: GoodId) => {
+    const q = state.market.goods[id];
+    if (id === 'whisky' && locationId === 'casino') return Math.round(q.sell * 1.15);
+    if (id === 'cigars' && locationId === 'casino') return Math.round(q.sell * 1.1);
+    if (id === 'silk' && locationId === 'jeweler') return Math.round(q.sell * 1.12);
+    if (id === 'morphine' && locationId === 'forger') return Math.round(q.sell * 1.12);
+    return q.sell;
+  };
+
+  const handleBuyGood = (id: GoodId, qty: number) => {
+    const def = GOODS[id];
+    const unitPrice = getBuyPrice(id);
+    const space = maxCargo - usedCargo;
+    if (space <= 0) {
+      sidAudio.error();
+      showMsg(`Laderaum voll (${usedCargo}/${maxCargo})! Kaufe ein besseres Auto oder den Geheimkeller.`, 'bad');
+      return;
+    }
+    const actual = Math.min(qty, space, Math.floor(player.cash / unitPrice));
+    if (actual <= 0) {
+      sidAudio.error();
+      showMsg(`Zu wenig Bargeld für 1 ${def.unit} (${formatMoney(unitPrice)}).`, 'bad');
+      return;
+    }
+    sidAudio.cash();
+    const cost = actual * unitPrice;
+    const extraWanted = id === 'morphine' ? actual * 2 : 0;
+    onUpdatePlayer(
+      (p) => {
+        const nextGoods = { ...p.goods, [id]: (p.goods[id] ?? 0) + actual };
+        return {
+          ...p,
+          cash: p.cash - cost,
+          goods: nextGoods,
+          booze: nextGoods.whisky,
+          wanted: Math.min(100, p.wanted + extraWanted),
+        };
+      },
+      `${player.name} lädt ${actual} ${def.shortName} für ${formatMoney(cost)}.`,
+      id === 'morphine' ? 'warn' : 'info'
+    );
+    showMsg(`${actual}× ${def.shortName} gekauft (${formatMoney(cost)}).`, 'good');
+  };
+
+  const handleSellGood = (id: GoodId) => {
+    const def = GOODS[id];
+    const qty = player.goods?.[id] ?? 0;
+    if (qty <= 0) {
+      sidAudio.error();
+      showMsg(`Du hast kein ${def.shortName} geladen.`, 'bad');
+      return;
+    }
+    const unitPrice = getSellPrice(id);
+    const rev = qty * unitPrice;
+    const pts = qty * def.pointsPerUnit;
+    const wantedGain = Math.min(18, qty * def.wantedPerUnit);
+    sidAudio.cash();
+    onUpdatePlayer(
+      (p) => {
+        const nextGoods = { ...p.goods, [id]: 0 };
+        let np: Player = {
+          ...p,
+          cash: p.cash + rev,
+          goods: nextGoods,
+          booze: nextGoods.whisky,
+          points: p.points + pts,
+          wanted: Math.min(100, p.wanted + wantedGain),
+          crimesCommitted: p.crimesCommitted + 1,
+        };
+        const r1 = advanceContracts(np, { type: 'sell_goods', good: id, qty });
+        const r2 = advanceContracts(r1.player, { type: 'earn_cash', amount: rev });
+        const r3 = advanceContracts(r2.player, { type: 'commit_crimes', count: 1 });
+        if (r1.completed.length + r2.completed.length + r3.completed.length > 0) {
+          sidAudio.contractDone();
+        }
+        return r3.player;
+      },
+      `${player.name} verkauft ${qty}× ${def.shortName} für ${formatMoney(rev)} (+${pts} Pkt.).`,
+      'good'
+    );
+    showMsg(`${qty}× ${def.shortName} verkauft! +${formatMoney(rev)} (+${pts} Pkt.).`, 'good');
+  };
+
   const handleExtort = () => {
     if (!loc.extortable) return;
     if (territory && territory.ownerId === player.id) {
@@ -98,10 +228,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     }
     if (rank.level < 1) {
       sidAudio.error();
-      showMsg('Der Besitzer lacht dich aus! Du brauchst mindestens Rang „Kleinganove“ (100 Pkt.).', 'bad');
+      showMsg('Der Besitzer lacht dich aus! Mindestens Rang „Kleinganove“ (100 Pkt.) nötig.', 'bad');
       return;
     }
-    // Wenn rivalisierende Bande kassiert -> Bandenkrieg!
     if (territory && territory.ownerId !== player.id) {
       const rival = state.players.find((p) => p.id === territory.ownerId);
       sidAudio.siren();
@@ -124,19 +253,26 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
     const power = getCombatPower(player);
     const needed = locationId === 'casino' ? 42 : locationId === 'jeweler' ? 30 : 14;
-    const chance = Math.min(0.92, Math.max(0.22, 0.45 + (power - needed) * 0.02));
+    const chance = Math.min(0.92, Math.max(0.24, 0.45 + (power - needed) * 0.02));
     if (Math.random() < chance) {
       const income = loc.baseProtectionIncome ?? 350;
+      const downPayment = Math.round(income * 0.5);
       sidAudio.cash();
       onUpdatePlayer(
-        (p) => ({
-          ...p,
-          cash: p.cash + Math.round(income * 0.5),
-          points: p.points + 140,
-          wanted: Math.min(100, p.wanted + 12),
-          crimesCommitted: p.crimesCommitted + 1,
-        }),
-        `${player.name} erpresst ${loc.shortName} erfolgreich! +${formatMoney(income)}/Monat Schutzgeld.`,
+        (p) => {
+          const base: Player = {
+            ...p,
+            cash: p.cash + downPayment,
+            points: p.points + 140,
+            wanted: Math.min(100, p.wanted + 12),
+            crimesCommitted: p.crimesCommitted + 1,
+          };
+          const r1 = advanceContracts(base, { type: 'extort_territory' });
+          const r2 = advanceContracts(r1.player, { type: 'commit_crimes' });
+          if (r1.completed.length + r2.completed.length > 0) sidAudio.contractDone();
+          return r2.player;
+        },
+        `${player.name} erpresst ${loc.shortName}! +${formatMoney(income)}/Monat Schutzgeld.`,
         'good',
         (s) => ({
           ...s,
@@ -146,7 +282,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           },
         })
       );
-      showMsg(`Erfolg! ${loc.shortName} zahlt ab sofort ${formatMoney(income)} pro Monat (+${formatMoney(Math.round(income * 0.5))} Anzahlung).`, 'good');
+      showMsg(`Erfolg! ${loc.shortName} zahlt nun ${formatMoney(income)}/Monat (+${formatMoney(downPayment)} sofort).`, 'good');
     } else {
       sidAudio.siren();
       onStartCombat({
@@ -183,7 +319,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         cash: p.cash - loc.buyPrice!,
         points: p.points + 550,
       }),
-      `${player.name} kauft ${loc.name} für ${formatMoney(loc.buyPrice)}! (+${formatMoney(loc.propertyIncome)}/Mon.)`,
+      `${player.name} kauft ${loc.name} für ${formatMoney(loc.buyPrice)}!`,
       'good',
       (s) => ({
         ...s,
@@ -193,7 +329,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         },
       })
     );
-    showMsg(`Gekauft! ${loc.name} bringt nun ${formatMoney(loc.propertyIncome)}/Monat legales Einkommen.`, 'good');
+    showMsg(`Gekauft! ${loc.name} bringt nun ${formatMoney(loc.propertyIncome)}/Monat.`, 'good');
   };
 
   const handlePickpocket = (placeLabel: string) => {
@@ -202,19 +338,28 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       showMsg('Du warst diesen Monat schon genug aktiv. Beende deine Runde oder ziehe weiter.', 'bad');
       return;
     }
-    const successChance = Math.min(0.86, 0.62 + rank.level * 0.03 - (state.difficulty === 'hard' ? 0.08 : 0));
+    const successChance = Math.min(
+      0.86,
+      0.64 + rank.level * 0.03 - (state.difficulty === 'hard' ? 0.08 : 0)
+    );
     if (Math.random() < successChance) {
-      const loot = randInt(55, 165 + rank.level * 22);
-      const pts = randInt(32, 60);
+      const loot = randInt(60, 175 + rank.level * 24);
+      const pts = randInt(34, 62);
       sidAudio.cash();
       onUpdatePlayer(
-        (p) => ({
-          ...p,
-          cash: p.cash + loot,
-          points: p.points + pts,
-          wanted: Math.min(100, p.wanted + 4),
-          crimesCommitted: p.crimesCommitted + 1,
-        }),
+        (p) => {
+          const base: Player = {
+            ...p,
+            cash: p.cash + loot,
+            points: p.points + pts,
+            wanted: Math.min(100, p.wanted + 4),
+            crimesCommitted: p.crimesCommitted + 1,
+          };
+          const r1 = advanceContracts(base, { type: 'commit_crimes' });
+          const r2 = advanceContracts(r1.player, { type: 'earn_cash', amount: loot });
+          if (r1.completed.length + r2.completed.length > 0) sidAudio.contractDone();
+          return r2.player;
+        },
         `${player.name} erleichtert Passanten (${placeLabel}) um ${formatMoney(loot)} (+${pts} Pkt.).`,
         'good',
         (s) => ({ ...s, actionsTakenThisTurn: s.actionsTakenThisTurn + 1 })
@@ -224,54 +369,6 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       sidAudio.siren();
       onTriggerArrest(`Taschendiebstahl (${placeLabel})`, 1);
     }
-  };
-
-  const handleBuyBooze = (unitPrice: number, qty: number) => {
-    const space = maxCargo - player.booze;
-    if (space <= 0) {
-      sidAudio.error();
-      showMsg(`Kein Platz! Maximal ${maxCargo} Fässer (kaufe ein besseres Auto!).`, 'bad');
-      return;
-    }
-    const actual = Math.min(qty, space, Math.floor(player.cash / unitPrice));
-    if (actual <= 0) {
-      sidAudio.error();
-      showMsg(`Zu wenig Bargeld für ein Fass (${formatMoney(unitPrice)}).`, 'bad');
-      return;
-    }
-    sidAudio.cash();
-    const cost = actual * unitPrice;
-    onUpdatePlayer(
-      (p) => ({ ...p, cash: p.cash - cost, booze: p.booze + actual }),
-      `${player.name} lädt ${actual} Fass Whisky für ${formatMoney(cost)}.`,
-      'info'
-    );
-    showMsg(`${actual} Fass Whisky gekauft (${formatMoney(cost)}).`, 'good');
-  };
-
-  const handleSellBooze = (unitPrice: number) => {
-    if (player.booze <= 0) {
-      sidAudio.error();
-      showMsg('Du hast keinen Schmuggel-Alkohol dabei.', 'bad');
-      return;
-    }
-    const qty = player.booze;
-    const rev = qty * unitPrice;
-    const pts = qty * 18;
-    sidAudio.cash();
-    onUpdatePlayer(
-      (p) => ({
-        ...p,
-        cash: p.cash + rev,
-        booze: 0,
-        points: p.points + pts,
-        wanted: Math.min(100, p.wanted + Math.min(10, qty)),
-        crimesCommitted: p.crimesCommitted + 1,
-      }),
-      `${player.name} verkauft ${qty} Fass Whisky für ${formatMoney(rev)} (+${pts} Pkt.).`,
-      'good'
-    );
-    showMsg(`${qty} Fass verkauft! Gewinn: ${formatMoney(rev)} (+${pts} Pkt.).`, 'good');
   };
 
   return (
@@ -304,25 +401,25 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           </button>
         </div>
 
-        {/* VIC-II Pixel-Art Szene */}
+        {/* VIC-II Szene */}
         <div className="w-full border-b-2 border-[#2E2C9B] bg-black relative">
           <canvas
             ref={canvasRef}
             width={160}
             height={56}
-            className="w-full h-28 sm:h-36 object-cover block pixelated"
+            className="w-full h-24 sm:h-32 object-cover block pixelated"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 bg-black/90 border-t border-[#4A4A4A] text-xs font-term">
             <span>
               Bar: <strong className="text-[#A9FF9F]">{formatMoney(player.cash)}</strong>
               {player.fakeCash > 0 && (
-                <span className="text-[#8E3C97] ml-2">
+                <span className="text-[#C46C71] ml-2">
                   Blüten: {formatMoney(player.fakeCash)}
                 </span>
               )}
             </span>
             <span>
-              Whisky: <strong className="text-[#EDF171]">{player.booze}/{maxCargo}</strong>
+              Fracht: <strong className="text-[#EDF171]">{usedCargo}/{maxCargo}</strong>
               {' · '}Kampf: <strong className="text-[#75CEC8]">{getCombatPower(player)}</strong>
             </span>
             {owner && territory && (
@@ -333,7 +430,6 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           </div>
         </div>
 
-        {/* Feedback-Zeile */}
         {feedback && (
           <div
             className={`px-4 py-2 text-xs sm:text-sm font-term border-b border-[#4A4A4A] ${
@@ -350,6 +446,99 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
         {/* Orts-Inhalt */}
         <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 font-term text-sm">
+          {/* === SCHWARZMARKT-KAUF (falls Ort Waren anbietet) === */}
+          {buyableGoods.length > 0 && (
+            <div className="bg-black border border-[#4A4A4A] p-3 flex flex-col gap-2">
+              <div className="text-xs font-bold text-[#75CEC8]">
+                SCHWARZMARKT-EINKAUF (Laderaum {usedCargo}/{maxCargo})
+              </div>
+              {buyableGoods.map((id) => {
+                const def = GOODS[id];
+                const price = getBuyPrice(id);
+                const tr = trendLabel(state.market.goods[id].trend);
+                const owned = player.goods?.[id] ?? 0;
+                return (
+                  <div
+                    key={id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-[#252535] pt-2 text-xs"
+                  >
+                    <div>
+                      <strong className="text-white">{def.name}</strong>{' '}
+                      <span className="text-[#A9FF9F] font-bold">{formatMoney(price)}</span>{' '}
+                      <span className={tr.cls}>{tr.text}</span>
+                      <div className="text-[11px] text-[#B2B2B2]">
+                        Risiko: {def.riskLabel} · Bestand: {owned} · Verkauf ~{formatMoney(state.market.goods[id].sell)}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleBuyGood(id, 1)}
+                        className="min-h-[38px] px-2.5 bg-[#2E2C9B] hover:bg-[#706DEB] text-white border border-[#706DEB] font-bold cursor-pointer"
+                      >
+                        +1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleBuyGood(id, 3)}
+                        className="min-h-[38px] px-2.5 bg-[#2E2C9B] hover:bg-[#706DEB] text-white border border-[#706DEB] font-bold cursor-pointer"
+                      >
+                        +3
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleBuyGood(id, maxCargo)}
+                        className="min-h-[38px] px-2.5 bg-[#EDF171] hover:bg-white text-black border border-white font-bold cursor-pointer"
+                      >
+                        VOLL
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* === SCHWARZMARKT-VERKAUF (falls Ort Waren ankauft) === */}
+          {sellableGoods.length > 0 && (
+            <div className="bg-black border border-[#4A4A4A] p-3 flex flex-col gap-2">
+              <div className="text-xs font-bold text-[#EDF171]">SCHWARZMARKT-ANKAUF</div>
+              {sellableGoods.map((id) => {
+                const def = GOODS[id];
+                const price = getSellPrice(id);
+                const tr = trendLabel(state.market.goods[id].trend);
+                const owned = player.goods?.[id] ?? 0;
+                return (
+                  <div
+                    key={id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-[#252535] pt-2 text-xs"
+                  >
+                    <div>
+                      <strong className="text-white">{def.name}</strong>{' '}
+                      <span className="text-[#EDF171] font-bold">{formatMoney(price)}/{def.unit}</span>{' '}
+                      <span className={tr.cls}>{tr.text}</span>
+                      <div className="text-[11px] text-[#B2B2B2]">
+                        An Bord: {owned} {def.unit}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={owned <= 0}
+                      onClick={() => handleSellGood(id)}
+                      className={`min-h-[38px] px-3 font-bold border ${
+                        owned > 0
+                          ? 'bg-[#56AC4D] hover:bg-[#A9FF9F] text-black border-white cursor-pointer'
+                          : 'bg-[#1a1a1a] text-[#666] border-[#444] cursor-not-allowed'
+                      }`}
+                    >
+                      {owned > 0 ? `Verkaufen (${formatMoney(owned * price)})` : 'Keine Ware'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* === BANK === */}
           {locationId === 'bank' && (
             <>
@@ -403,47 +592,29 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     showMsg(`${formatMoney(amt)} abgehoben.`, 'good');
                   }}
                 />
-                <ActionBtn
-                  label="Alles einzahlen"
-                  tone="muted"
-                  onClick={() => {
-                    if (player.cash <= 0) return;
-                    const amt = player.cash;
-                    sidAudio.cash();
-                    onUpdatePlayer(
-                      (p) => ({ ...p, cash: 0, bankBalance: p.bankBalance + amt }),
-                      `${player.name} zahlt ${formatMoney(amt)} ein.`,
-                      'info'
-                    );
-                    showMsg(`${formatMoney(amt)} eingezahlt.`, 'good');
-                  }}
-                />
               </div>
-              <div className="border-t border-[#2E2C9B] pt-3 mt-1 flex flex-col gap-2">
-                <div className="text-xs text-[#C46C71] font-semibold">
-                  ILLEGALE AKTIONEN (POLIZEIALARM!)
-                </div>
+              <div className="border-t border-[#2E2C9B] pt-3">
                 <ActionBtn
-                  label="BANKÜBERFALL! (Tresor knacken · ab Rang Einbrecher)"
+                  label="BANKÜBERFALL PLANEN! (Tresor-Minispiel / Frontal · ab Rang Einbrecher)"
                   tone="danger"
                   onClick={() => {
                     if (rank.level < 3) {
                       sidAudio.error();
-                      showMsg('Zu gefährlich! Mindestens Rang „Einbrecher“ (500 Pkt.) nötig.', 'bad');
+                      showMsg('Mindestens Rang „Einbrecher“ (500 Pkt.) nötig!', 'bad');
                       return;
                     }
-                    sidAudio.siren();
-                    onStartCombat({
-                      name: 'Bank-Wachmannschaft & Polizei',
-                      type: 'police',
-                      hp: state.difficulty === 'hard' ? 145 : 115,
-                      maxHp: state.difficulty === 'hard' ? 145 : 115,
-                      power: state.difficulty === 'hard' ? 38 : 28,
-                      count: 4,
-                      rewardCash: randInt(2800, 6200),
-                      rewardPoints: 520,
-                      wantedGain: 32,
-                      onWinAction: 'bank_heist',
+                    sidAudio.keyClick();
+                    onStartHeistPlan({
+                      target: 'bank',
+                      title: 'First National Bank — Haupttresor',
+                      subtitle: '3-stufiges Zahlenschloss oder offenes Gefecht',
+                      baseLootMin: 3000,
+                      baseLootMax: 6500,
+                      bribeCost: 750,
+                      enemyHp: state.difficulty === 'hard' ? 145 : 115,
+                      enemyPower: state.difficulty === 'hard' ? 38 : 28,
+                      rewardPoints: 540,
+                      wantedGain: 30,
                     });
                   }}
                 />
@@ -456,19 +627,27 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="bg-black border border-[#4A4A4A] p-3">
-                  <div className="text-xs text-[#B2B2B2]">Deine Schulden ({Math.round(LOAN_INTEREST_RATE * 100)}%/Mon.)</div>
-                  <div className="text-base font-bold text-[#C46C71]">{formatMoney(player.loanAmount)}</div>
+                  <div className="text-xs text-[#B2B2B2]">
+                    Deine Schulden ({Math.round(LOAN_INTEREST_RATE * 100)}%/Mon.)
+                  </div>
+                  <div className="text-base font-bold text-[#C46C71]">
+                    {formatMoney(player.loanAmount)}
+                  </div>
                   {player.loanAmount > 0 && (
                     <div className="text-xs text-[#EDF171] mt-0.5">
-                      Frist: noch {player.loanRoundsLeft} Runden bis Pfändung!
+                      Frist: noch {player.loanRoundsLeft} Runden!
                     </div>
                   )}
                 </div>
                 <div className="bg-black border border-[#4A4A4A] p-3">
-                  <div className="text-xs text-[#B2B2B2]">Deine Anlage ({Math.round(INVESTMENT_INTEREST_RATE * 100)}%/Mon.)</div>
-                  <div className="text-base font-bold text-[#A9FF9F]">{formatMoney(player.loanInvestment)}</div>
+                  <div className="text-xs text-[#B2B2B2]">
+                    Deine Anlage ({Math.round(INVESTMENT_INTEREST_RATE * 100)}%/Mon.)
+                  </div>
+                  <div className="text-base font-bold text-[#A9FF9F]">
+                    {formatMoney(player.loanInvestment)}
+                  </div>
                   <div className="text-xs text-[#75CEC8] mt-0.5">
-                    +{formatMoney(Math.round(player.loanInvestment * INVESTMENT_INTEREST_RATE))}/Mon. passiv
+                    +{formatMoney(Math.round(player.loanInvestment * INVESTMENT_INTEREST_RATE))}/Mon.
                   </div>
                 </div>
               </div>
@@ -483,13 +662,13 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   className="w-28 bg-black border border-[#706DEB] px-2 py-2 text-white text-sm"
                 />
                 <ActionBtn
-                  label={`Kredit aufnehmen (${LOAN_DEADLINE_ROUNDS} Rnd.)`}
+                  label={`Kredit (${LOAN_DEADLINE_ROUNDS} Rnd.)`}
                   tone="warn"
                   onClick={() => {
                     const maxLoan = 1200 + rank.level * 1200;
                     if (player.loanAmount + parsedAmount > maxLoan) {
                       sidAudio.error();
-                      showMsg(`Tony gibt dir maximal ${formatMoney(maxLoan)} Kredit auf deinem Rang!`, 'bad');
+                      showMsg(`Maximal ${formatMoney(maxLoan)} Kredit auf deinem Rang!`, 'bad');
                       return;
                     }
                     sidAudio.cash();
@@ -500,14 +679,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                         loanAmount: p.loanAmount + parsedAmount,
                         loanRoundsLeft: p.loanRoundsLeft > 0 ? p.loanRoundsLeft : LOAN_DEADLINE_ROUNDS,
                       }),
-                      `${player.name} leiht sich ${formatMoney(parsedAmount)} bei Kredit-Hai Tony.`,
+                      `${player.name} leiht sich ${formatMoney(parsedAmount)} bei Tony.`,
                       'warn'
                     );
-                    showMsg(`Tony zählt ${formatMoney(parsedAmount)} auf den Tisch. Zahle binnen ${LOAN_DEADLINE_ROUNDS} Runden zurück!`, 'info');
+                    showMsg(`${formatMoney(parsedAmount)} erhalten. Frist: ${LOAN_DEADLINE_ROUNDS} Runden!`, 'info');
                   }}
                 />
                 <ActionBtn
-                  label="Schulden tilgen"
+                  label="Tilgen"
                   onClick={() => {
                     if (player.loanAmount <= 0) return;
                     const pay = Math.min(parsedAmount, player.loanAmount, player.cash);
@@ -527,7 +706,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                           loanRoundsLeft: rem <= 0 ? 0 : p.loanRoundsLeft,
                         };
                       },
-                      `${player.name} tilgt ${formatMoney(pay)} Schulden bei Tony.`,
+                      `${player.name} tilgt ${formatMoney(pay)} Schulden.`,
                       'good'
                     );
                     showMsg(`${formatMoney(pay)} zurückgezahlt.`, 'good');
@@ -553,10 +732,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                         loanInvestment: p.loanInvestment + amt,
                         points: p.points + Math.round(amt / 40),
                       }),
-                      `${player.name} investiert ${formatMoney(amt)} in Tonys Kreditgeschäft.`,
+                      `${player.name} investiert ${formatMoney(amt)} bei Tony.`,
                       'good'
                     );
-                    showMsg(`${formatMoney(amt)} angelegt! Bringt jeden Monat satte Zinsen.`, 'good');
+                    showMsg(`${formatMoney(amt)} angelegt!`, 'good');
                   }}
                 />
                 <ActionBtn
@@ -572,7 +751,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                         cash: p.cash + amt,
                         loanInvestment: p.loanInvestment - amt,
                       }),
-                      `${player.name} zieht ${formatMoney(amt)} aus Kreditgeschäften ab.`,
+                      `${player.name} zieht ${formatMoney(amt)} ab.`,
                       'info'
                     );
                     showMsg(`${formatMoney(amt)} ausgezahlt.`, 'good');
@@ -586,9 +765,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'weapons' && (
             <div className="flex flex-col gap-2">
               <div className="text-xs text-[#75CEC8]">
-                Aktuelle Waffe: <strong className="text-white">{weapon.name}</strong> (Stärke {weapon.power})
-                {' · '}Schutzweste: <strong className="text-white">{player.armorVest ? 'JA' : 'NEIN'}</strong>
-                {' · '}Dynamit: <strong className="text-white">{player.dynamite}</strong>
+                Waffe: <strong className="text-white">{weapon.name}</strong> · Weste:{' '}
+                <strong className="text-white">{player.armorVest ? 'JA' : 'NEIN'}</strong> · Dynamit:{' '}
+                <strong className="text-white">{player.dynamite}</strong>
               </div>
               {WEAPONS.filter((w) => w.price > 0).map((w) => {
                 const owned = player.weaponId === w.id;
@@ -600,8 +779,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="font-semibold text-white">
-                        {w.name}{' '}
-                        <span className="text-xs text-[#EDF171]">(ATK +{w.power})</span>
+                        {w.name} <span className="text-xs text-[#EDF171]">(ATK +{w.power})</span>
                       </div>
                       <div className="text-xs text-[#B2B2B2]">{w.desc}</div>
                     </div>
@@ -617,7 +795,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                             weaponId: w.id,
                             points: p.points + 35,
                           }),
-                          `${player.name} kauft ${w.name} bei Waffen-Joe.`,
+                          `${player.name} kauft ${w.name}.`,
                           'good'
                         );
                         showMsg(`${w.name} ausgerüstet!`, 'good');
@@ -638,16 +816,16 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#2E2C9B]">
                 <ActionBtn
-                  label={player.armorVest ? 'Weste: VORHANDEN' : 'Schutzweste ($750)'}
+                  label={player.armorVest ? 'Weste: AKTIV' : 'Schutzweste ($750)'}
                   disabled={player.armorVest || player.cash < 750}
                   onClick={() => {
                     sidAudio.cash();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - 750, armorVest: true }),
-                      `${player.name} kauft eine kugelsichere Weste.`,
+                      `${player.name} kauft eine Schutzweste.`,
                       'good'
                     );
-                    showMsg('Schutzweste angelegt (+14 Kampfkraft).', 'good');
+                    showMsg('Schutzweste angelegt (+14 ATK).', 'good');
                   }}
                 />
                 <ActionBtn
@@ -658,23 +836,23 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     sidAudio.cash();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - 450, dynamite: p.dynamite + 1 }),
-                      `${player.name} kauft eine Stange Dynamit.`,
+                      `${player.name} kauft Dynamit.`,
                       'warn'
                     );
-                    showMsg('Dynamit gekauft! Im Gefecht extrem durchschlagskräftig.', 'good');
+                    showMsg('Dynamit gekauft!', 'good');
                   }}
                 />
                 <ActionBtn
-                  label={`Banden-Waffe ($380)`}
+                  label="Banden-Waffe ($380)"
                   disabled={player.cash < 380 || player.gangWeapons >= player.gangCount}
                   onClick={() => {
                     sidAudio.cash();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - 380, gangWeapons: p.gangWeapons + 1 }),
-                      `${player.name} bewaffnet ein Gang-Mitglied (+8 ATK).`,
+                      `${player.name} bewaffnet ein Bandenmitglied.`,
                       'good'
                     );
-                    showMsg(`Banden-Bewaffnung: ${player.gangWeapons + 1}/${player.gangCount}.`, 'good');
+                    showMsg(`Banden-Waffen: ${player.gangWeapons + 1}/${player.gangCount}.`, 'good');
                   }}
                 />
               </div>
@@ -685,9 +863,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'garage' && (
             <div className="flex flex-col gap-2">
               <div className="text-xs text-[#75CEC8]">
-                Aktueller Wagen:{' '}
+                Wagen:{' '}
                 <strong className="text-white">
-                  {car ? `${car.name} (${player.carCondition}% Zustand)` : 'Zu Fuß (4 Felder)'}
+                  {car ? `${car.name} (${player.carCondition}%)` : 'Zu Fuß (4 Felder)'}
                 </strong>
               </div>
               {CARS.map((c) => {
@@ -703,7 +881,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                       <div className="font-semibold text-white">
                         {c.name}{' '}
                         <span className="text-xs text-[#75CEC8]">
-                          ({c.moves} Felder · +{c.cargo} Fass · Panzer {c.armor})
+                          ({c.moves} BP · +{c.cargo} Fracht)
                         </span>
                       </div>
                       <div className="text-xs text-[#B2B2B2]">{c.desc}</div>
@@ -725,7 +903,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                           `${player.name} fährt jetzt einen ${c.name}!`,
                           'good'
                         );
-                        showMsg(`${c.name} gekauft! (Inzahlungnahme: ${formatMoney(tradeIn)})`, 'good');
+                        showMsg(`${c.name} gekauft!`, 'good');
                       }}
                       className={`min-h-[40px] px-3 text-xs font-bold border shrink-0 whitespace-nowrap ${
                         owned
@@ -743,7 +921,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#2E2C9B]">
                 <ActionBtn
-                  label={`Wagen reparieren (${car ? formatMoney(Math.max(100, (100 - player.carCondition) * 8)) : '-'})`}
+                  label={`Reparieren (${car ? formatMoney(Math.max(100, (100 - player.carCondition) * 8)) : '-'})`}
                   disabled={!car || player.carCondition >= 100}
                   onClick={() => {
                     const cost = Math.max(100, (100 - player.carCondition) * 8);
@@ -755,64 +933,94 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     sidAudio.cash();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - cost, carCondition: 100 }),
-                      `${player.name} lässt seinen Wagen reparieren.`,
+                      `${player.name} repariert seinen Wagen.`,
                       'info'
                     );
-                    showMsg('Wagen wieder bei 100% Zustand!', 'good');
+                    showMsg('Wagen wieder bei 100%!', 'good');
                   }}
                 />
                 <ActionBtn
-                  label="Auto klauen (Risiko!)"
+                  label="Auto klauen (Kurzschließen-Minispiel!)"
                   tone="danger"
                   onClick={() => {
-                    if (Math.random() < 0.42 + rank.level * 0.03) {
-                      const stolen = CARS[Math.random() < 0.72 ? 0 : 1];
-                      sidAudio.stepMove(true);
-                      onUpdatePlayer(
-                        (p) => ({
-                          ...p,
-                          carId: stolen.id,
-                          carCondition: randInt(60, 88),
-                          points: p.points + 95,
-                          wanted: Math.min(100, p.wanted + 18),
-                          crimesCommitted: p.crimesCommitted + 1,
-                        }),
-                        `${player.name} klaut einen ${stolen.name} vom Hof!`,
-                        'good'
-                      );
-                      showMsg(`Geklaut! Du fährst jetzt einen ${stolen.name}!`, 'good');
-                    } else {
-                      sidAudio.siren();
-                      onTriggerArrest('Autodiebstahl bei Mike', 2);
-                    }
+                    sidAudio.keyClick();
+                    onStartHeistPlan({
+                      target: 'car_theft',
+                      title: "Mike's Autohaus — Autodiebstahl",
+                      subtitle: 'Zündkabel-Sequenz merken & mit Beute fliehen',
+                      baseLootMin: 0,
+                      baseLootMax: 0,
+                      bribeCost: 180,
+                      enemyHp: 50,
+                      enemyPower: 14,
+                      rewardPoints: 120,
+                      wantedGain: 16,
+                    });
                   }}
                 />
               </div>
             </div>
           )}
 
-          {/* === KNEIPE BLAUER ENGEL === */}
+          {/* === KNEIPE BLAUER ENGEL (Bande + SPEZIALISTEN!) === */}
           {locationId === 'pub_angel' && (
             <>
-              <div className="bg-black border border-[#4A4A4A] p-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-[#EDF171]">
-                    Whisky-Ankauf: {formatMoney(state.market.pubSell)} / Fass
-                  </div>
-                  <div className="text-xs text-[#B2B2B2]">
-                    Du hast {player.booze} Fass geladen.
-                  </div>
-                </div>
-                <ActionBtn
-                  label={`Alle verkaufen (${formatMoney(player.booze * state.market.pubSell)})`}
-                  disabled={player.booze <= 0}
-                  tone="primary"
-                  onClick={() => handleSellBooze(state.market.pubSell)}
-                />
+              <div className="text-xs text-[#75CEC8] font-semibold">
+                SPEZIALISTEN ANHEUERN (Einzigartige Crew-Boni)
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {SPECIALISTS.map((sp) => {
+                  const hired = hasSpecialist(player, sp.id);
+                  const locked = rank.level < sp.minRank;
+                  return (
+                    <div
+                      key={sp.id}
+                      className="flex items-center justify-between gap-2 bg-[#121226] border border-[#706DEB] p-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#EDF171]">
+                          {sp.name} „{sp.nickname}“
+                        </div>
+                        <div className="text-[11px] text-[#D4D4D8]">{sp.effectText}</div>
+                        <div className="text-[10px] text-[#75CEC8]">
+                          Gage: {formatMoney(sp.monthlyWage)}/Mon.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={hired || locked || player.cash < sp.hireCost}
+                        onClick={() => {
+                          sidAudio.fanfare();
+                          onUpdatePlayer(
+                            (p) => ({
+                              ...p,
+                              cash: p.cash - sp.hireCost,
+                              specialists: [...p.specialists, sp.id],
+                              movesLeft: sp.id === 'driver' ? p.movesLeft + 2 : p.movesLeft,
+                              points: p.points + 120,
+                            }),
+                            `${player.name} heuert Spezialist „${sp.nickname}“ (${sp.name}) an!`,
+                            'good'
+                          );
+                          showMsg(`${sp.name} „${sp.nickname}“ ist jetzt in deiner Crew!`, 'good');
+                        }}
+                        className={`min-h-[38px] px-2.5 font-bold border shrink-0 whitespace-nowrap ${
+                          hired
+                            ? 'bg-[#56AC4D] text-black border-[#A9FF9F]'
+                            : locked || player.cash < sp.hireCost
+                            ? 'bg-[#1a1a1a] text-[#666] border-[#444] cursor-not-allowed'
+                            : 'bg-[#EDF171] text-black border-white hover:bg-white cursor-pointer'
+                        }`}
+                      >
+                        {hired ? 'IN CREW' : locked ? `RANG ${sp.minRank}` : formatMoney(sp.hireCost)}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="text-xs text-[#75CEC8] font-semibold mt-1">
-                BANDE ANHEUERN (Aktuell: {player.gangCount} Mann · Gage: {formatMoney(player.gangWages)}/Mon.)
+                BANDE ({player.gangCount}/12 Mann · Gage {formatMoney(player.gangWages)}/Mon.)
               </div>
               <div className="flex flex-col gap-1.5">
                 {GANG_ROLES.map((g) => {
@@ -820,15 +1028,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   return (
                     <div
                       key={g.id}
-                      className="flex items-center justify-between gap-2 bg-black border border-[#4A4A4A] p-2"
+                      className="flex items-center justify-between gap-2 bg-black border border-[#4A4A4A] p-2 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-white">
-                          {g.name}{' '}
-                          <span className="text-xs text-[#A9FF9F]">(+{g.power} ATK)</span>
+                          {g.name} <span className="text-[#A9FF9F]">(+{g.power} ATK)</span>
                         </div>
-                        <div className="text-xs text-[#B2B2B2]">
-                          {g.desc} · Gage {formatMoney(g.monthlyWage)}/Mon.
+                        <div className="text-[11px] text-[#B2B2B2]">
+                          {g.desc} · {formatMoney(g.monthlyWage)}/Mon.
                         </div>
                       </div>
                       <button
@@ -848,12 +1055,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                             `${player.name} heuert einen ${g.name} an.`,
                             'good'
                           );
-                          showMsg(`${g.name} verstärkt deine Bande!`, 'good');
+                          showMsg(`${g.name} angeheuert!`, 'good');
                         }}
-                        className={`min-h-[40px] px-3 text-xs font-bold border shrink-0 whitespace-nowrap ${
+                        className={`min-h-[38px] px-2.5 font-bold border shrink-0 whitespace-nowrap ${
                           locked || player.cash < g.hireCost || player.gangCount >= 12
-                            ? 'bg-[#1a1a1a] text-[#7B7B7B] border-[#4A4A4A] cursor-not-allowed'
-                            : 'bg-[#EDF171] text-black border-white hover:bg-white cursor-pointer'
+                            ? 'bg-[#1a1a1a] text-[#666] border-[#444] cursor-not-allowed'
+                            : 'bg-[#2E2C9B] text-white border-[#706DEB] hover:bg-[#706DEB] cursor-pointer'
                         }`}
                       >
                         {locked ? `RANG ${g.minRank}` : formatMoney(g.hireCost)}
@@ -864,60 +1071,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#2E2C9B]">
+                <ActionBtn label="Gelegenheitsjob" onClick={() => handlePickpocket('Kneipen-Auftrag')} />
+                <ActionBtn label="Schutzgeld fordern" tone="warn" onClick={handleExtort} />
                 <ActionBtn
-                  label="Gelegenheitsjob ($90–$180)"
-                  onClick={() => handlePickpocket('Kneipen-Auftrag')}
-                />
-                <ActionBtn
-                  label="Tipp kaufen ($150)"
+                  label={`Kneipe kaufen (${formatMoney(loc.buyPrice ?? 8500)})`}
                   tone="muted"
-                  disabled={player.cash < 150}
-                  onClick={() => {
-                    sidAudio.keyClick();
-                    const tip = state.armoredCar.active
-                      ? `Flüsterstimme: „Der Geldtransporter (${formatMoney(state.armoredCar.loot ?? 5000)}) steht bei Feld ${state.armoredCar.x + 1}/${state.armoredCar.y + 1}!“`
-                      : `Flüsterstimme: „Am Hafen kostet Whisky ${formatMoney(state.market.harborBuy)}, im Casino zahlen sie ${formatMoney(state.market.casinoSell)}!“`;
-                    onUpdatePlayer(
-                      (p) => ({ ...p, cash: p.cash - 150 }),
-                      `${player.name} kauft Informationen in der Kneipe.`,
-                      'info'
-                    );
-                    showMsg(tip, 'info');
-                  }}
-                />
-                <ActionBtn
-                  label="Schutzgeld fordern"
-                  tone="warn"
-                  onClick={handleExtort}
-                />
-              </div>
-              <ActionBtn
-                label={`Kneipe kaufen (${formatMoney(loc.buyPrice ?? 8500)} · +${formatMoney(loc.propertyIncome ?? 700)}/Mon.)`}
-                tone="muted"
-                onClick={handleBuyProperty}
-              />
-            </>
-          )}
-
-          {/* === HAFEN-DESTILLE === */}
-          {locationId === 'harbor_bar' && (
-            <>
-              <div className="bg-black border border-[#4A4A4A] p-3">
-                <div className="text-base font-bold text-[#A9FF9F]">
-                  Schwarzmarkt-Whisky: {formatMoney(state.market.harborBuy)} / Fass
-                </div>
-                <div className="text-xs text-[#B2B2B2] mt-1">
-                  Tipp: Im Blauen Engel bekommst du heute {formatMoney(state.market.pubSell)}/Fass,
-                  im Grand Casino {formatMoney(state.market.casinoSell)}/Fass!
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <ActionBtn label="+1 Fass" onClick={() => handleBuyBooze(state.market.harborBuy, 1)} />
-                <ActionBtn label="+4 Fässer" onClick={() => handleBuyBooze(state.market.harborBuy, 4)} />
-                <ActionBtn
-                  label="Voll laden"
-                  tone="primary"
-                  onClick={() => handleBuyBooze(state.market.harborBuy, maxCargo)}
+                  onClick={handleBuyProperty}
                 />
               </div>
             </>
@@ -925,56 +1084,40 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
           {/* === BAHNHOF (UNION STATION) === */}
           {locationId === 'station' && (
-            <>
-              <div className="bg-black border border-[#4A4A4A] p-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-[#A9FF9F]">
-                    Bahnhofskneipe Whisky: {formatMoney(state.market.stationBuy)} / Fass
-                  </div>
-                  <div className="text-xs text-[#B2B2B2]">
-                    Laderaum: {player.booze}/{maxCargo} Fässer
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <ActionBtn label="+1 Fass" onClick={() => handleBuyBooze(state.market.stationBuy, 1)} />
-                  <ActionBtn label="Voll" onClick={() => handleBuyBooze(state.market.stationBuy, maxCargo)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <ActionBtn
-                  label="Taschendiebstahl (Anfänger-Cash)"
-                  tone="primary"
-                  onClick={() => handlePickpocket('Union Station')}
-                />
-                <ActionBtn
-                  label="POSTZUG ÜBERFALLEN! (ab Rang Gangster)"
-                  tone="danger"
-                  onClick={() => {
-                    if (rank.level < 5) {
-                      sidAudio.error();
-                      showMsg('Erst ab Rang „Gangster“ (1.500 Pkt.) möglich!', 'bad');
-                      return;
-                    }
-                    sidAudio.siren();
-                    onStartCombat({
-                      name: 'Postzug-Begleitschutz',
-                      type: 'guard',
-                      hp: 135,
-                      maxHp: 135,
-                      power: 35,
-                      count: 4,
-                      rewardCash: randInt(3400, 6800),
-                      rewardPoints: 620,
-                      wantedGain: 28,
-                      onWinAction: 'train_heist',
-                    });
-                  }}
-                />
-              </div>
-            </>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <ActionBtn
+                label="Taschendiebstahl (Start-Cash)"
+                tone="primary"
+                onClick={() => handlePickpocket('Union Station')}
+              />
+              <ActionBtn
+                label="POSTZUG-COUP PLANEN! (ab Rang Gangster)"
+                tone="danger"
+                onClick={() => {
+                  if (rank.level < 5) {
+                    sidAudio.error();
+                    showMsg('Erst ab Rang „Gangster“ (1.500 Pkt.) möglich!', 'bad');
+                    return;
+                  }
+                  sidAudio.keyClick();
+                  onStartHeistPlan({
+                    target: 'train',
+                    title: 'Union Station — Postzug-Tresorwagen',
+                    subtitle: 'Schwer bewacht · Tresor-Minispiel oder Frontalangriff',
+                    baseLootMin: 3600,
+                    baseLootMax: 7200,
+                    bribeCost: 850,
+                    enemyHp: 135,
+                    enemyPower: 35,
+                    rewardPoints: 640,
+                    wantedGain: 28,
+                  });
+                }}
+              />
+            </div>
           )}
 
-          {/* === U-BAHN-STATION === */}
+          {/* === U-BAHN === */}
           {locationId === 'subway' && (
             <div className="flex flex-col gap-2">
               <ActionBtn
@@ -983,7 +1126,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 onClick={() => handlePickpocket('U-Bahn')}
               />
               <ActionBtn
-                label="In den Tunneln abtauchen ($120 · -15 Fahndung)"
+                label="In Tunneln abtauchen ($120 · -15% Fahndung)"
                 disabled={player.cash < 120 || player.wanted <= 0}
                 onClick={() => {
                   sidAudio.keyClick();
@@ -993,10 +1136,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                       cash: p.cash - 120,
                       wanted: Math.max(0, p.wanted - 15),
                     }),
-                    `${player.name} taucht in der U-Bahn ab (-15 Fahndung).`,
+                    `${player.name} taucht in der U-Bahn ab (-15% Fahndung).`,
                     'info'
                   );
-                  showMsg('Die Streifen haben deine Spur verloren (-15 Fahndung).', 'good');
+                  showMsg('Spur verloren (-15% Fahndung).', 'good');
                 }}
               />
               <ActionBtn
@@ -1024,9 +1167,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {/* === BLÜTEN-EDE === */}
           {locationId === 'forger' && (
             <>
-              <div className="bg-black border border-[#4A4A4A] p-3 text-xs sm:text-sm text-[#B2B2B2]">
-                Ede druckt feinste <strong className="text-[#A9FF9F]">Falschgeld-Blüten</strong> zum
-                Drittelpreis. Wasche sie danach in den <strong className="text-white">Maxwell St. Läden</strong>!
+              <div className="bg-black border border-[#4A4A4A] p-3 text-xs text-[#B2B2B2]">
+                Falschgeld-Blüten zum Drittelpreis — wasche sie danach in den{' '}
+                <strong className="text-white">Maxwell St. Läden</strong>!
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
@@ -1036,7 +1179,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 ].map((pack) => (
                   <ActionBtn
                     key={pack.cost}
-                    label={`${formatMoney(pack.fake)} Blüten für ${formatMoney(pack.cost)}`}
+                    label={`${formatMoney(pack.fake)} für ${formatMoney(pack.cost)}`}
                     disabled={player.cash < pack.cost}
                     onClick={() => {
                       sidAudio.cash();
@@ -1048,7 +1191,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                           wanted: Math.min(100, p.wanted + 8),
                           points: p.points + 35,
                         }),
-                        `${player.name} besorgt sich ${formatMoney(pack.fake)} Blüten bei Ede.`,
+                        `${player.name} besorgt ${formatMoney(pack.fake)} Blüten.`,
                         'warn'
                       );
                       showMsg(`${formatMoney(pack.fake)} Blüten eingesteckt!`, 'good');
@@ -1063,25 +1206,15 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'casino' && (
             <div className="flex flex-col gap-2">
               <ActionBtn
-                label="SPIELSAAL BETRETEN (8-Bit Roulette & Slots)"
+                label="SPIELSAAL BETRETEN (Roulette, Automat & 17 & 4)"
                 tone="primary"
                 onClick={() => {
                   sidAudio.enterBuilding();
                   onOpenCasino();
                 }}
               />
-              {player.booze > 0 && (
-                <ActionBtn
-                  label={`Whisky an VIP-Bar verkaufen (${formatMoney(player.booze * state.market.casinoSell)})`}
-                  onClick={() => handleSellBooze(state.market.casinoSell)}
-                />
-              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#2E2C9B]">
-                <ActionBtn
-                  label="Casino um Schutzgeld erpressen"
-                  tone="warn"
-                  onClick={handleExtort}
-                />
+                <ActionBtn label="Schutzgeld erpressen" tone="warn" onClick={handleExtort} />
                 <ActionBtn
                   label={`Casino kaufen (${formatMoney(loc.buyPrice ?? 22000)})`}
                   tone="muted"
@@ -1091,11 +1224,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             </div>
           )}
 
-          {/* === HOTEL PALACE === */}
+          {/* === HOTEL PALACE (Unterschlupf-Upgrades!) === */}
           {locationId === 'hotel' && (
             <div className="flex flex-col gap-2">
               <ActionBtn
-                label="Suite mieten & ausruhen ($180 · +35 HP · -12 Fahndung)"
+                label="Suite mieten & ausruhen ($180 · +35 HP · -12% Fahndung)"
                 tone="primary"
                 disabled={player.cash < 180}
                 onClick={() => {
@@ -1110,9 +1243,55 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     `${player.name} ruht sich im Hotel Palace aus.`,
                     'good'
                   );
-                  showMsg('Erholt! +35 HP und -12 Fahndung.', 'good');
+                  showMsg('+35 HP und -12% Fahndung.', 'good');
                 }}
               />
+
+              <div className="text-xs text-[#75CEC8] font-bold pt-2 border-t border-[#2E2C9B]">
+                UNTERSCHLUPF-UPGRADES (Permanent)
+              </div>
+              {HIDEOUT_UPGRADES.map((up) => {
+                const owned = hasUpgrade(player, up.id);
+                return (
+                  <div
+                    key={up.id}
+                    className="flex items-center justify-between gap-2 bg-black border border-[#4A4A4A] p-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-white">{up.name}</div>
+                      <div className="text-[11px] text-[#B2B2B2]">{up.effectText}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={owned || player.cash < up.cost}
+                      onClick={() => {
+                        sidAudio.fanfare();
+                        onUpdatePlayer(
+                          (p) => ({
+                            ...p,
+                            cash: p.cash - up.cost,
+                            upgrades: [...p.upgrades, up.id],
+                            points: p.points + 140,
+                          }),
+                          `${player.name} baut Unterschlupf aus: ${up.name}!`,
+                          'good'
+                        );
+                        showMsg(`${up.name} installiert!`, 'good');
+                      }}
+                      className={`min-h-[38px] px-3 font-bold border shrink-0 whitespace-nowrap ${
+                        owned
+                          ? 'bg-[#56AC4D] text-black border-[#A9FF9F]'
+                          : player.cash < up.cost
+                          ? 'bg-[#1a1a1a] text-[#666] border-[#444] cursor-not-allowed'
+                          : 'bg-[#75CEC8] text-black border-white hover:bg-white cursor-pointer'
+                      }`}
+                    >
+                      {owned ? 'AUSGEBAUT' : formatMoney(up.cost)}
+                    </button>
+                  </div>
+                );
+              })}
+
               <ActionBtn
                 label={`Hotel Palace kaufen (${formatMoney(loc.buyPrice ?? 14000)} · +${formatMoney(loc.propertyIncome ?? 1150)}/Mon.)`}
                 tone="muted"
@@ -1130,27 +1309,31 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 onClick={handleExtort}
               />
               <ActionBtn
-                label={`Blüten in Läden waschen (${formatMoney(player.fakeCash)} vorhanden)`}
+                label={`Blüten waschen (${formatMoney(player.fakeCash)} · ${hasAccountant ? '90% Buchhalter!' : '72%'})`}
                 disabled={player.fakeCash <= 0}
                 tone="primary"
                 onClick={() => {
                   const batch = Math.min(player.fakeCash, 900);
-                  if (Math.random() < 0.72) {
+                  const chance = hasAccountant ? 0.9 : 0.72;
+                  if (Math.random() < chance) {
                     const clean = Math.round(batch * 0.8);
                     sidAudio.cash();
                     onUpdatePlayer(
-                      (p) => ({
-                        ...p,
-                        fakeCash: p.fakeCash - batch,
-                        cash: p.cash + clean,
-                        points: p.points + 85,
-                        wanted: Math.min(100, p.wanted + 10),
-                        crimesCommitted: p.crimesCommitted + 1,
-                      }),
-                      `${player.name} wäscht ${formatMoney(batch)} Blüten zu ${formatMoney(clean)} echtem Cash!`,
+                      (p) => {
+                        const base: Player = {
+                          ...p,
+                          fakeCash: p.fakeCash - batch,
+                          cash: p.cash + clean,
+                          points: p.points + 85,
+                          wanted: Math.min(100, p.wanted + 9),
+                          crimesCommitted: p.crimesCommitted + 1,
+                        };
+                        return advanceContracts(base, { type: 'earn_cash', amount: clean }).player;
+                      },
+                      `${player.name} wäscht ${formatMoney(batch)} Blüten zu ${formatMoney(clean)}!`,
                       'good'
                     );
-                    showMsg(`Geschafft! ${formatMoney(clean)} echtes Geld erhalten!`, 'good');
+                    showMsg(`+${formatMoney(clean)} echtes Geld erhalten!`, 'good');
                   } else {
                     sidAudio.siren();
                     onUpdatePlayer(
@@ -1162,10 +1345,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   }
                 }}
               />
-              <ActionBtn
-                label="Kasse plündern (Kleiner Ladenraub)"
-                onClick={() => handlePickpocket('Maxwell Street')}
-              />
+              <ActionBtn label="Kasse plündern" onClick={() => handlePickpocket('Maxwell Street')} />
             </div>
           )}
 
@@ -1173,7 +1353,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'jeweler' && (
             <div className="flex flex-col gap-2">
               <ActionBtn
-                label="EINBRUCH BEIM JUWELIER (ab Rang Taschendieb)"
+                label="EINBRUCH PLANEN! (Tresor-Minispiel · ab Rang Taschendieb)"
                 tone="danger"
                 onClick={() => {
                   if (rank.level < 2) {
@@ -1181,18 +1361,18 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     showMsg('Mindestens Rang „Taschendieb“ (250 Pkt.) erforderlich!', 'bad');
                     return;
                   }
-                  sidAudio.siren();
-                  onStartCombat({
-                    name: 'Juwelier-Sicherheitsdienst',
-                    type: 'guard',
-                    hp: 72,
-                    maxHp: 72,
-                    power: 21,
-                    count: 2,
-                    rewardCash: randInt(1100, 2600),
-                    rewardPoints: 290,
-                    wantedGain: 20,
-                    onWinAction: 'jeweler_heist',
+                  sidAudio.keyClick();
+                  onStartHeistPlan({
+                    target: 'jeweler',
+                    title: 'Juwelier Tiffany — Diamanten-Safe',
+                    subtitle: '2-stufiges Zahlenschloss oder Überfall',
+                    baseLootMin: 1250,
+                    baseLootMax: 2900,
+                    bribeCost: 340,
+                    enemyHp: 72,
+                    enemyPower: 21,
+                    rewardPoints: 310,
+                    wantedGain: 18,
                   });
                 }}
               />
@@ -1207,52 +1387,47 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {/* === POLIZEIPRÄSIDIUM === */}
           {locationId === 'police' && (
             <>
-              <div className="bg-black border border-[#4A4A4A] p-3">
+              <div className="bg-black border border-[#4A4A4A] p-3 text-xs">
                 <div>
-                  Dein Fahndungslevel:{' '}
+                  Fahndung:{' '}
                   <strong className={player.wanted > 50 ? 'text-[#C46C71]' : 'text-[#EDF171]'}>
                     {player.wanted}%
                   </strong>
-                </div>
-                <div className="text-xs text-[#B2B2B2] mt-1">
-                  Die Polizei in Chicago ist käuflich — solange der Umschlag dick genug ist.
+                  {bribeMult < 1 && (
+                    <span className="ml-2 text-[#A9FF9F]">
+                      Rabatt aktiv ({Math.round((1 - bribeMult) * 100)}% günstiger!)
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <ActionBtn
-                  label="Streifenpolizist bestechen ($300 · -25%)"
-                  disabled={player.cash < 300 || player.wanted <= 0}
+                  label={`Beamten bestechen (${formatMoney(Math.round(300 * bribeMult))} · -25%)`}
+                  disabled={player.cash < Math.round(300 * bribeMult) || player.wanted <= 0}
                   onClick={() => {
+                    const cost = Math.round(300 * bribeMult);
                     sidAudio.cash();
                     onUpdatePlayer(
-                      (p) => ({
-                        ...p,
-                        cash: p.cash - 300,
-                        wanted: Math.max(0, p.wanted - 25),
-                      }),
+                      (p) => ({ ...p, cash: p.cash - cost, wanted: Math.max(0, p.wanted - 25) }),
                       `${player.name} schmiert einen Beamten (-25% Fahndung).`,
                       'good'
                     );
-                    showMsg('„Wir haben nichts gesehen, Boss.“ (-25% Fahndung)', 'good');
+                    showMsg('„Wir haben nichts gesehen, Boss.“ (-25%)', 'good');
                   }}
                 />
                 <ActionBtn
-                  label="Polizeichef schmieren ($950 · Akte sauber!)"
+                  label={`Polizeichef (${formatMoney(Math.round(950 * bribeMult))} · Akte sauber!)`}
                   tone="primary"
-                  disabled={player.cash < 950 || player.wanted <= 0}
+                  disabled={player.cash < Math.round(950 * bribeMult) || player.wanted <= 0}
                   onClick={() => {
+                    const cost = Math.round(950 * bribeMult);
                     sidAudio.cash();
                     onUpdatePlayer(
-                      (p) => ({
-                        ...p,
-                        cash: p.cash - 950,
-                        wanted: 0,
-                        points: p.points + 40,
-                      }),
-                      `${player.name} lässt seine Akte beim Polizeichef verschwinden!`,
+                      (p) => ({ ...p, cash: p.cash - cost, wanted: 0, points: p.points + 40 }),
+                      `${player.name} lässt seine Akte vernichten!`,
                       'good'
                     );
-                    showMsg('Alle Haftbefehle wurden geschreddert (0% Fahndung).', 'good');
+                    showMsg('Alle Haftbefehle geschreddert (0%)!', 'good');
                   }}
                 />
               </div>
@@ -1276,51 +1451,44 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     sidAudio.cash();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - 140, hp: Math.min(p.maxHp, p.hp + 30) }),
-                      `${player.name} lässt seine Wunden verbinden.`,
+                      `${player.name} lässt Wunden verbinden.`,
                       'good'
                     );
                     showMsg('+30 HP wiederhergestellt.', 'good');
                   }}
                 />
                 <ActionBtn
-                  label={`Vollständige Heilung (${formatMoney(Math.max(180, (player.maxHp - player.hp) * 6))})`}
+                  label={`Vollheilung (${formatMoney(Math.max(180, (player.maxHp - player.hp) * 6))})`}
                   tone="primary"
                   disabled={player.hp >= player.maxHp}
                   onClick={() => {
                     const cost = Math.max(180, (player.maxHp - player.hp) * 6);
                     if (player.cash < cost) {
                       sidAudio.error();
-                      showMsg('Nicht genug Bargeld für die OP!', 'bad');
+                      showMsg('Nicht genug Bargeld!', 'bad');
                       return;
                     }
                     sidAudio.fanfare();
                     onUpdatePlayer(
                       (p) => ({ ...p, cash: p.cash - cost, hp: p.maxHp }),
-                      `${player.name} wird im St. Mercy komplett geheilt.`,
+                      `${player.name} wird komplett geheilt.`,
                       'good'
                     );
-                    showMsg('Wieder topfit (100/100 HP)!', 'good');
+                    showMsg('Wieder 100/100 HP!', 'good');
                   }}
                 />
               </div>
             </>
           )}
 
-          {/* === RATHAUS (BÜRGERMEISTER) === */}
+          {/* === RATHAUS === */}
           {locationId === 'cityhall' && (
             <>
-              <div className="bg-black border border-[#4A4A4A] p-3 text-xs sm:text-sm">
-                <p className="text-white font-semibold">
-                  Sitz des Bürgermeisters von Chicago
-                </p>
-                <p className="text-[#B2B2B2] mt-1">
-                  Um das Spiel als <strong className="text-[#EDF171]">Chef der Unterwelt</strong> vorzeitig
-                  zu gewinnen, musst du den Bürgermeister ausschalten, den Geldtransporter knacken und
-                  8.500 Punkte erreichen.
-                </p>
-                <div className="mt-2 flex flex-wrap gap-3 text-xs">
+              <div className="bg-black border border-[#4A4A4A] p-3 text-xs">
+                <p className="text-white font-semibold">Sitz des Bürgermeisters von Chicago</p>
+                <div className="mt-2 flex flex-wrap gap-3">
                   <span className={rank.level >= 9 ? 'text-[#A9FF9F]' : 'text-[#C46C71]'}>
-                    [{rank.level >= 9 ? 'X' : ' '}] Rang Chef d. Unterwelt ({player.points}/8.500)
+                    [{rank.level >= 9 ? 'X' : ' '}] Chef d. Unterwelt ({player.points}/8.500)
                   </span>
                   <span className={player.robbedArmoredCar ? 'text-[#A9FF9F]' : 'text-[#C46C71]'}>
                     [{player.robbedArmoredCar ? 'X' : ' '}] Geldtransporter
@@ -1333,7 +1501,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               <ActionBtn
                 label={
                   player.eliminatedMayor
-                    ? 'BÜRGERMEISTER BEREITS AUSGESCHALTET ✓'
+                    ? 'BÜRGERMEISTER AUSGESCHALTET ✓'
                     : 'ATTENTAT AUF DEN BÜRGERMEISTER (ab Rang Pate!)'
                 }
                 tone="danger"
@@ -1341,7 +1509,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 onClick={() => {
                   if (rank.level < 7) {
                     sidAudio.error();
-                    showMsg('Zu wenig Einfluss! Erst ab Rang „Pate“ (4.000 Pkt.) möglich.', 'bad');
+                    showMsg('Erst ab Rang „Pate“ (4.000 Pkt.) möglich!', 'bad');
                     return;
                   }
                   sidAudio.siren();

@@ -4,7 +4,9 @@ import {
   BASE_FOOT_MOVES,
   CARS,
   CHICAGO_GRID,
-  HEADLINES,
+  ESCALATION_LABELS,
+  GOOD_IDS,
+  GOODS,
   INVESTMENT_INTEREST_RATE,
   LOAN_DEADLINE_ROUNDS,
   LOAN_INTEREST_RATE,
@@ -16,20 +18,31 @@ import {
   PLAYER_COLORS,
   RANKS,
   SAVE_STORAGE_PREFIX,
+  SPECIALISTS,
   WEAPONS,
+  WORLD_EFFECTS,
 } from './constants';
 import type {
   CarDef,
+  Contract,
   GameConfig,
   GameState,
+  GoodId,
+  GoodMarketQuote,
+  HideoutUpgradeId,
   LocationId,
   LogEntry,
   MarketPrices,
   Player,
+  PriceTrend,
+  RandomEventState,
   RankDef,
+  RelationEntry,
   SaveSlotMeta,
+  SpecialistId,
   TurnSummaryData,
   WeaponDef,
+  WorldEffect,
 } from './types';
 
 export function randInt(min: number, max: number): number {
@@ -70,20 +83,39 @@ export function getCar(id: string | null): CarDef | null {
   return CARS.find((c) => c.id === id) ?? null;
 }
 
+export function hasSpecialist(player: Player, id: SpecialistId): boolean {
+  return Array.isArray(player.specialists) && player.specialists.includes(id);
+}
+
+export function hasUpgrade(player: Player, id: HideoutUpgradeId): boolean {
+  return Array.isArray(player.upgrades) && player.upgrades.includes(id);
+}
+
+export function getSpecialistWages(player: Player): number {
+  if (!Array.isArray(player.specialists)) return 0;
+  return player.specialists.reduce((sum, id) => {
+    const def = SPECIALISTS.find((s) => s.id === id);
+    return sum + (def?.monthlyWage ?? 0);
+  }, 0);
+}
+
+export function getTotalGoods(player: Player): number {
+  const g = player.goods;
+  if (!g) return player.booze ?? 0;
+  return GOOD_IDS.reduce((sum, id) => sum + (g[id] ?? 0), 0);
+}
+
 export function getMaxMoves(player: Player): number {
   const car = getCar(player.carId);
-  if (car && player.carCondition > 15) {
-    return car.moves;
-  }
-  return BASE_FOOT_MOVES;
+  const base = car && player.carCondition > 15 ? car.moves : BASE_FOOT_MOVES;
+  return base + (hasSpecialist(player, 'driver') ? 2 : 0);
 }
 
 export function getMaxCargo(player: Player): number {
   const car = getCar(player.carId);
-  if (car && player.carCondition > 15) {
-    return BASE_FOOT_CARGO + car.cargo;
-  }
-  return BASE_FOOT_CARGO;
+  const carBonus = car && player.carCondition > 15 ? car.cargo : 0;
+  const cellarBonus = hasUpgrade(player, 'cellar') ? 6 : 0;
+  return BASE_FOOT_CARGO + carBonus + cellarBonus;
 }
 
 export function getCombatPower(player: Player): number {
@@ -93,15 +125,257 @@ export function getCombatPower(player: Player): number {
   const carArmor = car && player.carCondition > 20 ? Math.round(car.armor * 0.35) : 0;
   const vestBonus = player.armorVest ? 14 : 0;
   const gangWeaponBonus = Math.min(player.gangCount, player.gangWeapons) * 8;
-  return w.power + player.gangPower + gangWeaponBonus + Math.round(rank.respectBonus * 0.35) + carArmor + vestBonus;
+  const armoryBonus = hasUpgrade(player, 'armory') ? 12 : 0;
+  return (
+    w.power +
+    player.gangPower +
+    gangWeaponBonus +
+    armoryBonus +
+    Math.round(rank.respectBonus * 0.35) +
+    carArmor +
+    vestBonus
+  );
 }
 
-export function generateMarketPrices(): MarketPrices {
-  const harborBuy = randInt(55, 115);
-  const stationBuy = randInt(75, 140);
-  const pubSell = Math.max(harborBuy + 45, randInt(135, 235));
-  const casinoSell = Math.max(stationBuy + 55, randInt(165, 285));
-  return { harborBuy, stationBuy, pubSell, casinoSell };
+export function getChaseShields(player: Player): number {
+  let shields = 1;
+  if (hasSpecialist(player, 'driver')) shields += 1;
+  if (player.carId === 'packard' && player.carCondition > 20) shields += 1;
+  return shields;
+}
+
+export function relationKey(a: number, b: number): string {
+  return a < b ? `${a}-${b}` : `${b}-${a}`;
+}
+
+export function getRelation(
+  relations: Record<string, RelationEntry>,
+  a: number,
+  b: number
+): RelationEntry {
+  return (
+    relations[relationKey(a, b)] ?? {
+      status: 'neutral',
+      truceTurns: 0,
+      tension: 15,
+    }
+  );
+}
+
+export function setRelation(
+  relations: Record<string, RelationEntry>,
+  a: number,
+  b: number,
+  entry: RelationEntry
+): Record<string, RelationEntry> {
+  return {
+    ...relations,
+    [relationKey(a, b)]: entry,
+  };
+}
+
+export function computeEscalation(state: GameState): 1 | 2 | 3 | 4 {
+  const alive = state.players.filter((p) => p.alive);
+  const topPoints = alive.reduce((m, p) => Math.max(m, p.points), 0);
+  const maxWanted = alive.reduce((m, p) => Math.max(m, p.wanted), 0);
+  const score =
+    (state.round >= 6 ? 1 : 0) +
+    (state.round >= 14 ? 1 : 0) +
+    (topPoints >= 1200 ? 1 : 0) +
+    (topPoints >= 3500 ? 1 : 0) +
+    (maxWanted >= 55 ? 1 : 0) +
+    (state.difficulty === 'hard' ? 1 : 0) +
+    (state.worldEffect?.policeBoost ? 1 : 0);
+
+  if (score >= 5) return 4;
+  if (score >= 3) return 3;
+  if (score >= 1) return 2;
+  return 1;
+}
+
+export function pickWorldEffect(): WorldEffect {
+  return WORLD_EFFECTS[randInt(0, WORLD_EFFECTS.length - 1)];
+}
+
+export function generateMarketPrices(
+  effect?: WorldEffect,
+  prev?: MarketPrices
+): MarketPrices {
+  const goods = {} as Record<GoodId, GoodMarketQuote>;
+  for (const id of GOOD_IDS) {
+    const def = GOODS[id];
+    let buy = randInt(def.minBuy, def.maxBuy);
+    let sell = randInt(def.minSell, def.maxSell);
+    let trend: PriceTrend = 'flat';
+
+    if (effect?.priceBoostGood === id) {
+      sell = Math.round(sell * (id === 'cigars' ? 1.4 : 1.35));
+      trend = 'boom';
+    } else if (effect?.priceDropGood === id) {
+      buy = Math.max(20, Math.round(buy * 0.75));
+      trend = 'low';
+    } else if (prev?.goods?.[id]) {
+      const diff = sell - prev.goods[id].sell;
+      if (diff >= 20) trend = 'up';
+      else if (diff <= -20) trend = 'down';
+    }
+
+    sell = Math.max(buy + 35, sell);
+    goods[id] = { buy, sell, trend };
+  }
+
+  return {
+    harborBuy: goods.whisky.buy,
+    stationBuy: Math.round(goods.whisky.buy * 1.12),
+    pubSell: goods.whisky.sell,
+    casinoSell: Math.round(goods.whisky.sell * 1.15),
+    goods,
+  };
+}
+
+export function generateContract(rankLevel: number, salt = 0): Contract {
+  const id = `c_${Date.now()}_${randInt(100, 999)}_${salt}`;
+  const pool: Array<() => Contract> = [
+    () => {
+      const g: GoodId = rankLevel >= 3 ? (Math.random() < 0.5 ? 'silk' : 'morphine') : (Math.random() < 0.6 ? 'whisky' : 'cigars');
+      const target = g === 'morphine' ? randInt(2, 4) : randInt(3, 6 + Math.min(4, rankLevel));
+      return {
+        id,
+        kind: 'sell_goods',
+        goodFilter: g,
+        title: `Liefere ${target} ${GOODS[g].shortName}`,
+        target,
+        progress: 0,
+        roundsLeft: 5,
+        rewardCash: 320 + target * (g === 'morphine' ? 140 : 65),
+        rewardPoints: 140 + target * 25,
+      };
+    },
+    () => {
+      const target = randInt(2, 4);
+      return {
+        id,
+        kind: 'commit_crimes',
+        title: `Begehe ${target} Coups / Deals`,
+        target,
+        progress: 0,
+        roundsLeft: 4,
+        rewardCash: 380 + rankLevel * 120,
+        rewardPoints: 160 + rankLevel * 30,
+      };
+    },
+    () => ({
+      id,
+      kind: 'extort_territory',
+      title: 'Erobere 1 Schutzgeld-Gebiet',
+      target: 1,
+      progress: 0,
+      roundsLeft: 6,
+      rewardCash: 650 + rankLevel * 150,
+      rewardPoints: 260,
+    }),
+    () => ({
+      id,
+      kind: 'win_shootout',
+      title: 'Gewinne 1 Schießerei / Coup',
+      target: 1,
+      progress: 0,
+      roundsLeft: 5,
+      rewardCash: 550 + rankLevel * 160,
+      rewardPoints: 240,
+    }),
+    () => {
+      const target = 600 + rankLevel * 450;
+      return {
+        id,
+        kind: 'earn_cash',
+        title: `Verdiene ${formatMoney(target)} Cash`,
+        target,
+        progress: 0,
+        roundsLeft: 5,
+        rewardCash: Math.round(target * 0.45),
+        rewardPoints: 190 + rankLevel * 25,
+      };
+    },
+    () => ({
+      id,
+      kind: 'low_wanted',
+      title: '2 Runden Fahndung ≤ 20%',
+      target: 2,
+      progress: 0,
+      roundsLeft: 4,
+      rewardCash: 420 + rankLevel * 90,
+      rewardPoints: 150,
+    }),
+  ];
+
+  // Für Anfänger (Rang 0) einfache Start-Kontrakte bevorzugen
+  const maxIdx = rankLevel === 0 ? 2 : pool.length;
+  return pool[randInt(0, maxIdx - 1)]();
+}
+
+export function advanceContracts(
+  player: Player,
+  event:
+    | { type: 'sell_goods'; good: GoodId; qty: number }
+    | { type: 'commit_crimes'; count?: number }
+    | { type: 'extort_territory' }
+    | { type: 'win_shootout' }
+    | { type: 'earn_cash'; amount: number }
+    | { type: 'turn_end' }
+): { player: Player; completed: Contract[] } {
+  const rank = getRank(player.points);
+  const completed: Contract[] = [];
+  let cashBonus = 0;
+  let ptsBonus = 0;
+
+  const updated: Contract[] = [];
+  for (const c of player.contracts ?? []) {
+    const next = { ...c };
+    if (event.type === 'sell_goods' && next.kind === 'sell_goods') {
+      if (!next.goodFilter || next.goodFilter === event.good) {
+        next.progress += event.qty;
+      }
+    } else if (event.type === 'commit_crimes' && next.kind === 'commit_crimes') {
+      next.progress += event.count ?? 1;
+    } else if (event.type === 'extort_territory' && next.kind === 'extort_territory') {
+      next.progress += 1;
+    } else if (event.type === 'win_shootout' && next.kind === 'win_shootout') {
+      next.progress += 1;
+    } else if (event.type === 'earn_cash' && next.kind === 'earn_cash' && event.amount > 0) {
+      next.progress += event.amount;
+    } else if (event.type === 'turn_end') {
+      if (next.kind === 'low_wanted' && player.wanted <= 20) {
+        next.progress += 1;
+      }
+      next.roundsLeft -= 1;
+    }
+
+    if (next.progress >= next.target) {
+      completed.push(next);
+      cashBonus += next.rewardCash;
+      ptsBonus += next.rewardPoints;
+    } else if (next.roundsLeft > 0) {
+      updated.push(next);
+    }
+  }
+
+  // Immer auf 2 aktive Kontrakte auffüllen
+  let salt = 1;
+  while (updated.length < 2) {
+    updated.push(generateContract(rank.level, salt++));
+  }
+
+  return {
+    player: {
+      ...player,
+      cash: player.cash + cashBonus,
+      points: player.points + ptsBonus,
+      contracts: updated,
+      contractsCompleted: (player.contractsCompleted ?? 0) + completed.length,
+    },
+    completed,
+  };
 }
 
 export function isWalkable(x: number, y: number): boolean {
@@ -148,7 +422,6 @@ export function findPath(
       const ny = cur.y + d.dy;
       const k = key(nx, ny);
       if (visited.has(k) || !isWalkable(nx, ny)) continue;
-      // Gebäude nur als Ziel betreten, nicht quer durchlaufen (außer Start)
       const tile = CHICAGO_GRID[ny][nx];
       if (tile.kind === 'building' && !(nx === tx && ny === ty)) continue;
       visited.add(k);
@@ -214,7 +487,9 @@ export function createInitialGameState(config: GameConfig): GameState {
     { x: 3, y: 2 },
   ];
 
-  const startCash = config.difficulty === 'hard' ? 180 : 300;
+  const startCash = config.difficulty === 'hard' ? 220 : 350;
+  const initialEffect = WORLD_EFFECTS[1]; // Günstiger Whisky zum Start
+  const initialMarket = generateMarketPrices(initialEffect);
 
   const players: Player[] = config.players.map((p, idx) => {
     const color = PLAYER_COLORS[idx % PLAYER_COLORS.length];
@@ -245,10 +520,15 @@ export function createInitialGameState(config: GameConfig): GameState {
       carId: null,
       carCondition: 100,
       booze: 0,
+      goods: { whisky: 0, cigars: 0, silk: 0, morphine: 0 },
       gangCount: 0,
       gangPower: 0,
       gangWages: 0,
       gangWeapons: 0,
+      specialists: [],
+      upgrades: [],
+      contracts: [generateContract(0, idx * 10 + 1), generateContract(0, idx * 10 + 2)],
+      contractsCompleted: 0,
       robbedArmoredCar: false,
       eliminatedMayor: false,
       crimesCommitted: 0,
@@ -257,10 +537,17 @@ export function createInitialGameState(config: GameConfig): GameState {
     };
   });
 
+  const relations: Record<string, RelationEntry> = {};
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      relations[relationKey(i, j)] = { status: 'neutral', truceTurns: 0, tension: 15 };
+    }
+  }
+
   const initialLog: LogEntry = {
     id: 1,
     date: 'JAN 1925',
-    text: 'Willkommen in Chicago, 1925. Frisch aus dem Knast mit $' + startCash + ' in der Tasche. Steige zum Chef der Unterwelt auf!',
+    text: `Chicago 1925: Frisch aus dem Knast mit $${startCash}. Prüfe deine Aufträge im Tab JOBS!`,
     tone: 'news',
   };
 
@@ -274,15 +561,25 @@ export function createInitialGameState(config: GameConfig): GameState {
     currentPlayerIndex: 0,
     players,
     territories: {},
+    relations,
     police: { x: 5, y: 2, active: true },
     armoredCar: { x: 0, y: 0, active: false, loot: 0, turnsLeft: 0 },
-    market: generateMarketPrices(),
+    roadblock: { x: 0, y: 0, active: false, turnsLeft: 0 },
+    market: initialMarket,
+    worldEffect: initialEffect,
+    escalation: 1,
     logs: [initialLog],
     nextLogId: 2,
     activeLocation: null,
     activeCombat: null,
     activeCasino: false,
     activeCourt: null,
+    activeHeistPlan: null,
+    activeSafeCrack: null,
+    activeChase: null,
+    activeHotwire: null,
+    activeEvent: null,
+    activeTurfAttack: null,
     turnSummary: null,
     winnerId: null,
     winReason: null,
@@ -304,7 +601,7 @@ export function addLog(
   return {
     ...state,
     nextLogId: state.nextLogId + 1,
-    logs: [entry, ...state.logs].slice(0, 60),
+    logs: [entry, ...state.logs].slice(0, 70),
   };
 }
 
@@ -318,6 +615,12 @@ export function getPlayerNetWorth(player: Player, state: GameState): number {
       propValue += def.buyPrice ?? 0;
     }
   }
+  const goodsVal = GOOD_IDS.reduce((sum, id) => {
+    const qty = player.goods?.[id] ?? 0;
+    const price = state.market.goods?.[id]?.sell ?? 100;
+    return sum + qty * price;
+  }, 0);
+
   return (
     player.cash +
     player.bankBalance +
@@ -325,7 +628,7 @@ export function getPlayerNetWorth(player: Player, state: GameState): number {
     player.loanAmount +
     (car ? Math.round(car.price * 0.6) : 0) +
     Math.round(weapon.price * 0.5) +
-    player.booze * state.market.pubSell +
+    goodsVal +
     propValue
   );
 }
@@ -346,7 +649,6 @@ export function checkVictory(state: GameState): { winnerId: number; reason: stri
     };
   }
 
-  // Klassische C64-Mafia Siegbedingung: Rang Chef d. Unterwelt + Geldtransporter + Bürgermeister
   for (const p of alivePlayers) {
     const rank = getRank(p.points);
     if (rank.level >= 9 && p.robbedArmoredCar && p.eliminatedMayor) {
@@ -357,8 +659,13 @@ export function checkVictory(state: GameState): { winnerId: number; reason: stri
     }
   }
 
-  // Zeitlimit erreicht
-  if (state.endYear !== null && state.year >= state.endYear && state.month === 1 && state.currentPlayerIndex === 0 && state.round > 1) {
+  if (
+    state.endYear !== null &&
+    state.year >= state.endYear &&
+    state.month === 1 &&
+    state.currentPlayerIndex === 0 &&
+    state.round > 1
+  ) {
     const sorted = [...alivePlayers].sort((a, b) => {
       if (b.points !== a.points) return b.points - a.points;
       return getPlayerNetWorth(b, state) - getPlayerNetWorth(a, state);
@@ -376,7 +683,7 @@ export function processMonthlyLedgerForPlayer(
   state: GameState,
   playerIndex: number
 ): { state: GameState; summary: TurnSummaryData } {
-  const p = { ...state.players[playerIndex] };
+  let p = { ...state.players[playerIndex] };
   const prevRank = getRank(p.points);
   let incomeProtection = 0;
   let incomeProperty = 0;
@@ -388,11 +695,16 @@ export function processMonthlyLedgerForPlayer(
     }
   }
 
+  const accountantBonus = hasSpecialist(p, 'accountant')
+    ? Math.round((incomeProtection + incomeProperty) * 0.15)
+    : 0;
+
   const incomeInvestment = Math.round(p.loanInvestment * INVESTMENT_INTEREST_RATE);
   const incomeBankInterest = Math.round(p.bankBalance * BANK_INTEREST_RATE);
   p.bankBalance += incomeBankInterest;
 
   const expenseWages = p.gangWages;
+  const expenseSpecialists = getSpecialistWages(p);
   let expenseLoanInterest = 0;
   let foreclosed = false;
 
@@ -402,10 +714,15 @@ export function processMonthlyLedgerForPlayer(
     p.loanRoundsLeft -= 1;
   }
 
-  const cashDelta = incomeProtection + incomeProperty + incomeInvestment - expenseWages;
+  const cashDelta =
+    incomeProtection +
+    incomeProperty +
+    accountantBonus +
+    incomeInvestment -
+    expenseWages -
+    expenseSpecialists;
   p.cash += cashDelta;
 
-  // Wenn Gagen nicht bezahlt werden können -> Bande desertiert teilweise
   if (p.cash < 0 && p.bankBalance > 0) {
     const cover = Math.min(p.bankBalance, Math.abs(p.cash));
     p.bankBalance -= cover;
@@ -421,9 +738,11 @@ export function processMonthlyLedgerForPlayer(
     p.gangPower = Math.round(p.gangPower * ratio);
     p.gangWages = Math.round(p.gangWages * ratio);
     p.cash = 0;
+  } else if (p.cash < 0) {
+    p.cash = 0;
   }
 
-  // 6-Runden-Pfändung (Original C64-Regel!)
+  // 6-Runden-Pfändung
   if (p.loanAmount > 0 && p.loanRoundsLeft <= 0) {
     const totalLiquid = p.cash + p.bankBalance + p.loanInvestment;
     if (totalLiquid >= p.loanAmount) {
@@ -439,16 +758,17 @@ export function processMonthlyLedgerForPlayer(
       p.loanAmount = 0;
       p.loanRoundsLeft = 0;
     } else {
-      // Pfändung aller Besitztümer!
       foreclosed = true;
       p.cash = 50;
       p.bankBalance = 0;
       p.loanInvestment = 0;
       p.carId = null;
       p.booze = 0;
+      p.goods = { whisky: 0, cigars: 0, silk: 0, morphine: 0 };
       p.gangCount = 0;
       p.gangPower = 0;
       p.gangWages = 0;
+      p.specialists = [];
       p.loanAmount = 0;
       p.loanRoundsLeft = 0;
       p.hp = Math.max(25, p.hp - 25);
@@ -460,17 +780,16 @@ export function processMonthlyLedgerForPlayer(
     }
   }
 
-  // Fahndung sinkt leicht pro Monat
+  // Kontrakte ticken (inkl. low_wanted Check)
+  const cRes = advanceContracts(p, { type: 'turn_end' });
+  p = cRes.player;
+
   if (p.wanted > 0) {
     p.wanted = Math.max(0, p.wanted - (state.difficulty === 'hard' ? 2 : 4));
   }
-
-  // Gefängniszeit abbauen
   if (p.jailTurns > 0) {
     p.jailTurns = Math.max(0, p.jailTurns - 1);
   }
-
-  // Punkte-Bonus für Imperium
   if (incomeProtection + incomeProperty > 0) {
     p.points += Math.round((incomeProtection + incomeProperty) / 180);
   }
@@ -480,48 +799,77 @@ export function processMonthlyLedgerForPlayer(
   const newRank = getRank(p.points);
   const rankUp = newRank.level > prevRank.level ? newRank.title : undefined;
 
-  const headline = HEADLINES[randInt(0, HEADLINES.length - 1)];
-  const players = state.players.map((pl, i) => (i === playerIndex ? p : pl));
+  let nextState: GameState = {
+    ...state,
+    players: state.players.map((pl, i) => (i === playerIndex ? p : pl)),
+    territories: newTerritories,
+  };
 
+  for (const done of cRes.completed) {
+    nextState = addLog(
+      nextState,
+      `AUFTRAG ERFÜLLT (${p.name}): ${done.title} (+${formatMoney(done.rewardCash)}, +${done.rewardPoints} Pkt.)!`,
+      'good'
+    );
+  }
+
+  const esc = computeEscalation(nextState);
   const summary: TurnSummaryData = {
     playerName: p.name,
     playerColor: p.color,
     monthLabel: formatDate(state.year, state.month),
     incomeProtection,
     incomeProperty,
+    accountantBonus,
     incomeInvestment,
     incomeBankInterest,
     expenseWages,
+    expenseSpecialists,
     expenseLoanInterest,
     netChange: cashDelta + incomeBankInterest,
     foreclosed,
     rankUp,
-    headline,
+    escalationLabel: ESCALATION_LABELS[esc].label,
+    headline: nextState.worldEffect,
   };
 
-  return {
-    state: {
-      ...state,
-      players,
-      territories: newTerritories,
-    },
-    summary,
-  };
+  return { state: nextState, summary };
 }
 
 export function advanceWorldEvents(state: GameState): GameState {
   const roads = getRoadTiles();
-  let next = { ...state };
+  const nextEffect = pickWorldEffect();
+  let next: GameState = {
+    ...state,
+    worldEffect: nextEffect,
+    market: generateMarketPrices(nextEffect, state.market),
+  };
 
-  // Polizei-Streife bewegen (jagt den meistgesuchten Spieler auf der Karte)
+  // Diplomatie-Waffenstillstände runterzählen
+  const nextRel: Record<string, RelationEntry> = {};
+  for (const [k, rel] of Object.entries(next.relations ?? {})) {
+    if (rel.status === 'truce' && rel.truceTurns > 1) {
+      nextRel[k] = { ...rel, truceTurns: rel.truceTurns - 1 };
+    } else if (rel.status === 'truce') {
+      nextRel[k] = { status: 'neutral', truceTurns: 0, tension: 25 };
+    } else {
+      nextRel[k] = rel;
+    }
+  }
+  next.relations = nextRel;
+
+  next.escalation = computeEscalation(next);
+
+  // Polizei-Streife bewegen (Eskalation macht sie zielstrebiger)
+  const chaseSteps = next.escalation >= 3 ? 3 : 2;
   const wantedTarget = [...next.players]
-    .filter((p) => p.alive && p.jailTurns === 0 && p.wanted >= 25)
+    .filter((p) => p.alive && p.jailTurns === 0 && p.wanted >= (next.escalation >= 3 ? 18 : 25))
     .sort((a, b) => b.wanted - a.wanted)[0];
 
   if (wantedTarget) {
     const path = findPath(next.police.x, next.police.y, wantedTarget.x, wantedTarget.y);
     if (path && path.length > 0) {
-      const step = path[Math.min(2, path.length - 1)];
+      const step = path[Math.min(chaseSteps, path.length - 1)];
       if (CHICAGO_GRID[step.y][step.x].kind === 'road') {
         next.police = { ...next.police, x: step.x, y: step.y };
       }
@@ -529,6 +877,20 @@ export function advanceWorldEvents(state: GameState): GameState {
   } else {
     const pick = roads[randInt(0, roads.length - 1)];
     next.police = { ...next.police, x: pick.x, y: pick.y };
+  }
+
+  // Temporäre Polizei-Straßensperre bei Großrazzia oder Eskalation >= 3
+  if (nextEffect.policeBoost || (next.escalation >= 3 && Math.random() < 0.4)) {
+    const pick = roads[randInt(0, roads.length - 1)];
+    next.roadblock = { x: pick.x, y: pick.y, active: true, turnsLeft: 2 };
+    next = addLog(
+      next,
+      `POLIZEI-SPERRE auf Straße ${pick.x + 1}/${pick.y + 1} errichtet!`,
+      'warn'
+    );
+  } else if (next.roadblock?.active) {
+    const left = (next.roadblock.turnsLeft ?? 1) - 1;
+    next.roadblock = left > 0 ? { ...next.roadblock, turnsLeft: left } : { x: 0, y: 0, active: false, turnsLeft: 0 };
   }
 
   // Geldtransporter spawnen / bewegen
@@ -541,16 +903,10 @@ export function advanceWorldEvents(state: GameState): GameState {
       const pick = roads[randInt(0, roads.length - 1)];
       next.armoredCar = { ...next.armoredCar, x: pick.x, y: pick.y, turnsLeft };
     }
-  } else if (next.round >= 4 && Math.random() < 0.24) {
+  } else if (next.round >= 3 && Math.random() < 0.28) {
     const pick = roads[randInt(0, roads.length - 1)];
-    const loot = randInt(4800, 9500);
-    next.armoredCar = {
-      x: pick.x,
-      y: pick.y,
-      active: true,
-      loot,
-      turnsLeft: 3,
-    };
+    const loot = randInt(5200, 9800);
+    next.armoredCar = { x: pick.x, y: pick.y, active: true, loot, turnsLeft: 3 };
     next = addLog(
       next,
       `EXTRA-BLATT: Geldtransporter (${formatMoney(loot)}) in Chicago gesichtet!`,
@@ -558,26 +914,262 @@ export function advanceWorldEvents(state: GameState): GameState {
     );
   }
 
-  // Neue Schwarzmarkt-Preise
-  next.market = generateMarketPrices();
   return next;
 }
 
-// Schneller, realistischer KI-Zug für rivalisierende Mafia-Bosse
+// --- Interaktive Zufallsereignisse am Monatsstart ---
+export function rollRandomEvent(state: GameState, player: Player): RandomEventState | null {
+  if (state.round <= 1 || player.jailTurns > 0) return null;
+  const scannerReduce = hasUpgrade(player, 'scanner') ? 0.1 : 0;
+  const chance = Math.min(0.62, 0.36 + state.escalation * 0.05 - scannerReduce);
+  if (Math.random() > chance) return null;
+
+  const events: RandomEventState[] = [
+    {
+      id: 'smuggler_wreck',
+      kicker: 'LAKE MICHIGAN · NACHTFUND',
+      title: 'Gekentertes Schmuggler-Boot',
+      description:
+        'Am Pier treiben herrenlose Kisten eines kanadischen Schmugglers. Die Küstenwache sucht bereits mit Scheinwerfern.',
+      choices: [
+        { id: 'grab', label: 'Kisten schnell bergen', hint: 'Gratis Whisky/Zigarren · +10% Fahndung' },
+        { id: 'tip_cops', label: 'Tipp anonym an Polizei', hint: '-12% Fahndung · +$180 Belohnung' },
+        { id: 'ignore', label: 'Weitergehen', hint: 'Kein Risiko' },
+      ],
+    },
+    {
+      id: 'corrupt_customs',
+      kicker: 'HAFEN-KONTAKT · DEAL',
+      title: 'Korrupter Zollbeamter',
+      description:
+        'Ein Zöllner bietet dir beschlagnahmte Luxus-Seide unter der Hand an — aber nur jetzt und bar auf die Kralle.',
+      choices: [
+        { id: 'buy_lot', label: 'Posten kaufen ($320)', hint: '+3 Schmuggel-Seide & +60 Pkt.', minCash: 320 },
+        { id: 'rob_him', label: 'Ihn einschüchtern', hint: '55% Gratis-Ware, sonst +18% Fahndung' },
+        { id: 'decline', label: 'Ablehnen', hint: 'Kein Risiko' },
+      ],
+    },
+    {
+      id: 'informant',
+      kicker: 'UNTERWELT-GERÜCHT',
+      title: 'Nervöser Spitzel im Viertel',
+      description:
+        'Einer deiner Kontaktmänner wurde gesehen, wie er mit Detective O’Malley sprach.',
+      choices: [
+        { id: 'pay_off', label: 'Schweigegeld zahlen ($280)', hint: '-15% Fahndung · sicher', minCash: 280 },
+        { id: 'scare', label: 'Bande zum „Gespräch“ schicken', hint: 'Gratis · abhängig von Kampfkraft' },
+        { id: 'ignore', label: 'Ignorieren', hint: '+14% Fahndung' },
+      ],
+    },
+    {
+      id: 'tax_audit',
+      kicker: 'STEUERFAHNDUNG CHICAGO',
+      title: 'Beamter prüft deine Bücher',
+      description:
+        'Das Finanzamt interessiert sich plötzlich für deinen plötzlichen Wohlstand. Die Zeit von Al Capone lässt grüßen!',
+      choices: [
+        {
+          id: 'bribe_tax',
+          label: 'Umschlag zuschieben ($350)',
+          hint: 'Akte geschlossen · +40 Pkt.',
+          minCash: 350,
+        },
+        {
+          id: 'accountant',
+          label: 'Scheinfirma vorlegen',
+          hint: hasSpecialist(player, 'accountant') ? '100% Erfolg (Buchhalter!)' : '50% Chance, sonst -$500 Strafe',
+        },
+      ],
+    },
+    {
+      id: 'street_crate',
+      kicker: 'HINTERHOF · GELEGENHEIT',
+      title: 'Verlassene Munitionskiste',
+      description:
+        'Nach einer Schießerei zweier kleiner Gangs liegt eine Kiste mit Dynamit & Bargeld in einer Seitengasse.',
+      choices: [
+        { id: 'loot', label: 'Kiste plündern', hint: '+1 Dynamit & Cash · kleines Risiko (-HP)' },
+        { id: 'sell_loc', label: 'Fundort an Waffen-Joe melden', hint: 'Sicher +$260 & +45 Pkt.' },
+      ],
+    },
+    {
+      id: 'speakeasy_party',
+      kicker: 'HIGH SOCIETY · INVITE',
+      title: 'Geheime Party eines Senators',
+      description:
+        'Du wurdest in eine illegale Flüsterkneipe eingeladen. Gute Kontakte kosten Geld, bringen aber mächtig Respekt.',
+      choices: [
+        { id: 'sponsor', label: 'Runde Champagner ($400)', hint: '+220 Punkte & -10% Fahndung', minCash: 400 },
+        { id: 'network', label: 'Nur Kontakte knüpfen', hint: '+80 Punkte gratis' },
+      ],
+    },
+  ];
+
+  return events[randInt(0, events.length - 1)];
+}
+
+export function resolveRandomEventChoice(
+  state: GameState,
+  choiceId: string
+): GameState {
+  if (!state.activeEvent) return state;
+  const ev = { ...state.activeEvent };
+  let p = { ...state.players[state.currentPlayerIndex] };
+  const space = Math.max(0, getMaxCargo(p) - getTotalGoods(p));
+  let text = '';
+  let tone: 'good' | 'bad' | 'info' = 'info';
+
+  if (ev.id === 'smuggler_wreck') {
+    if (choiceId === 'grab') {
+      const gained = Math.min(space, randInt(2, 4));
+      if (gained > 0) {
+        p.goods = { ...p.goods, whisky: (p.goods.whisky ?? 0) + gained };
+        p.booze = p.goods.whisky;
+        p.wanted = Math.min(100, p.wanted + 10);
+        p.points += 65;
+        text = `Starke Beute! ${gained} Fass Whisky geborgen (+65 Pkt., +10% Fahndung).`;
+        tone = 'good';
+      } else {
+        p.cash += 210;
+        p.wanted = Math.min(100, p.wanted + 6);
+        text = 'Laderaum voll — du verkaufst den Fundort direkt für $210!';
+        tone = 'good';
+      }
+    } else if (choiceId === 'tip_cops') {
+      p.cash += 180;
+      p.wanted = Math.max(0, p.wanted - 12);
+      text = 'Die Polizei bedankt sich diskret: +$180 und -12% Fahndung.';
+      tone = 'good';
+    } else {
+      text = 'Du verschwindest unauffällig im Nebel.';
+    }
+  } else if (ev.id === 'corrupt_customs') {
+    if (choiceId === 'buy_lot' && p.cash >= 320) {
+      p.cash -= 320;
+      const qty = Math.max(1, Math.min(3, space));
+      p.goods = { ...p.goods, silk: (p.goods.silk ?? 0) + qty };
+      p.points += 60;
+      text = `Deal perfekt! +${qty} Ballen Schmuggel-Seide erhalten (+60 Pkt.).`;
+      tone = 'good';
+    } else if (choiceId === 'rob_him') {
+      if (Math.random() < 0.55) {
+        const qty = Math.min(2, space);
+        p.goods = { ...p.goods, silk: (p.goods.silk ?? 0) + qty };
+        p.cash += qty === 0 ? 300 : 120;
+        p.points += 95;
+        p.wanted = Math.min(100, p.wanted + 8);
+        text = `Eingeschüchtert! +${qty} Seide und Cash erbeutet.`;
+        tone = 'good';
+      } else {
+        p.wanted = Math.min(100, p.wanted + 18);
+        text = 'Der Zöllner schlägt Alarm! +18% Fahndung.';
+        tone = 'bad';
+      }
+    } else {
+      text = 'Kein Deal heute.';
+    }
+  } else if (ev.id === 'informant') {
+    if (choiceId === 'pay_off' && p.cash >= 280) {
+      p.cash -= 280;
+      p.wanted = Math.max(0, p.wanted - 15);
+      text = 'Der Spitzel nimmt das Geld und verlässt Chicago (-15% Fahndung).';
+      tone = 'good';
+    } else if (choiceId === 'scare') {
+      if (getCombatPower(p) >= 22 || Math.random() < 0.5) {
+        p.wanted = Math.max(0, p.wanted - 12);
+        p.points += 85;
+        text = 'Der Spitzel zieht seine Aussage zurück! (-12% Fahndung, +85 Pkt.)';
+        tone = 'good';
+      } else {
+        p.wanted = Math.min(100, p.wanted + 16);
+        p.hp = Math.max(15, p.hp - 12);
+        text = 'Falle! Zivilfahnder waren dabei (-12 HP, +16% Fahndung).';
+        tone = 'bad';
+      }
+    } else {
+      p.wanted = Math.min(100, p.wanted + 14);
+      text = 'Der Spitzel plaudert aus (+14% Fahndung).';
+      tone = 'bad';
+    }
+  } else if (ev.id === 'tax_audit') {
+    if (choiceId === 'bribe_tax' && p.cash >= 350) {
+      p.cash -= 350;
+      p.points += 40;
+      text = 'Der Prüfer lächelt: „Alles tadellos!“ (+40 Pkt.)';
+      tone = 'good';
+    } else {
+      if (hasSpecialist(p, 'accountant') || Math.random() < 0.5) {
+        p.points += 75;
+        text = 'Die Scheinfirma hält stand — kein Cent nachgezahlt (+75 Pkt.)!';
+        tone = 'good';
+      } else {
+        const fine = Math.min(p.cash, 500);
+        p.cash -= fine;
+        p.wanted = Math.min(100, p.wanted + 10);
+        text = `Nachzahlung fällig! -${formatMoney(fine)} & +10% Fahndung.`;
+        tone = 'bad';
+      }
+    }
+  } else if (ev.id === 'street_crate') {
+    if (choiceId === 'loot') {
+      const cash = randInt(160, 380);
+      p.cash += cash;
+      p.dynamite = Math.min(5, p.dynamite + 1);
+      p.points += 70;
+      if (Math.random() < 0.35) {
+        p.hp = Math.max(15, p.hp - 14);
+        text = `Beute: +${formatMoney(cash)} & +1 Dynamit, aber ein Streifschuss (-14 HP)!`;
+        tone = 'info';
+      } else {
+        text = `Volltreffer! +${formatMoney(cash)} & +1 Dynamit eingesteckt!`;
+        tone = 'good';
+      }
+    } else {
+      p.cash += 260;
+      p.points += 45;
+      text = 'Waffen-Joe zahlt $260 Finderlohn (+45 Pkt.).';
+      tone = 'good';
+    }
+  } else if (ev.id === 'speakeasy_party') {
+    if (choiceId === 'sponsor' && p.cash >= 400) {
+      p.cash -= 400;
+      p.points += 220;
+      p.wanted = Math.max(0, p.wanted - 10);
+      text = 'Legendärer Abend! Der Senator merkt sich deinen Namen (+220 Pkt., -10% Fahndung).';
+      tone = 'good';
+    } else {
+      p.points += 80;
+      text = 'Wertvolle Kontakte geknüpft (+80 Pkt.).';
+      tone = 'good';
+    }
+  }
+
+  ev.resolvedText = text;
+  ev.resolvedTone = tone;
+
+  let next: GameState = {
+    ...state,
+    players: state.players.map((pl, i) => (i === state.currentPlayerIndex ? p : pl)),
+    activeEvent: ev,
+  };
+  next = addLog(next, `EREIGNIS (${p.name}): ${text}`, tone);
+  return next;
+}
+
+// --- Aktiver KI-Zug (inkl. möglicher Revierangriffe auf menschliche Spieler!) ---
 export function executeAITurn(state: GameState, playerIndex: number): GameState {
   let next = { ...state };
   const p = { ...next.players[playerIndex] };
 
   if (!p.alive) return next;
   if (p.jailTurns > 0) {
-    next = addLog(next, `${p.name} sitzt im Gefängnis (noch ${p.jailTurns} Mon.).`, 'info');
-    return next;
+    return addLog(next, `${p.name} sitzt im Gefängnis (noch ${p.jailTurns} Mon.).`, 'info');
   }
 
   const rank = getRank(p.points);
   const diffMult = state.difficulty === 'hard' ? 1.25 : 1.0;
 
-  // KI kauft besseres Equipment wenn genug Geld
+  // 1. Waffe aufrüsten
   const curWeaponIdx = WEAPONS.findIndex((w) => w.id === p.weaponId);
   const nextWeapon = WEAPONS[curWeaponIdx + 1];
   if (nextWeapon && rank.level >= nextWeapon.minRank && p.cash >= nextWeapon.price + 200) {
@@ -589,7 +1181,7 @@ export function executeAITurn(state: GameState, playerIndex: number): GameState 
     return addLog(next, `${p.name} besorgt sich bei Waffen-Joe: ${nextWeapon.name}.`, 'warn');
   }
 
-  // KI kauft erstes Auto
+  // 2. Auto kaufen
   if (!p.carId && p.cash >= CARS[0].price + 250) {
     p.cash -= CARS[0].price;
     p.carId = CARS[0].id;
@@ -599,8 +1191,8 @@ export function executeAITurn(state: GameState, playerIndex: number): GameState 
     return addLog(next, `${p.name} kauft einen ${CARS[0].name}.`, 'info');
   }
 
-  // KI heuert Gangster an
-  if (rank.level >= 1 && p.gangCount < 6 && p.cash >= 1100) {
+  // 3. Gangster anheuern
+  if (rank.level >= 1 && p.gangCount < 7 && p.cash >= 1000) {
     p.cash -= 350;
     p.gangCount += 1;
     p.gangPower += 10;
@@ -608,24 +1200,55 @@ export function executeAITurn(state: GameState, playerIndex: number): GameState 
     p.x = LOCATIONS.pub_angel.x;
     p.y = LOCATIONS.pub_angel.y;
     next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
-    return addLog(next, `${p.name} heuert einen neuen Gangster im Blauen Engel an.`, 'info');
+    return addLog(next, `${p.name} heuert einen Gangster im Blauen Engel an.`, 'info');
   }
 
-  // KI investiert beim Kredit-Hai
-  if (p.cash >= 2600 && Math.random() < 0.4) {
-    const inv = 1500;
-    p.cash -= inv;
-    p.loanInvestment += inv;
-    p.x = LOCATIONS.loanshark.x;
-    p.y = LOCATIONS.loanshark.y;
-    next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
-    return addLog(next, `${p.name} legt Geld beim Kredit-Hai an.`, 'info');
+  // 4. AKTIVER BANDENKRIEG: Menschliches Schutzgeld-Gebiet angreifen (ab Eskalation 2)
+  const humanTerritories = Object.entries(next.territories).filter(([, terr]) => {
+    if (!terr || terr.type !== 'protection') return false;
+    const owner = next.players.find((pl) => pl.id === terr.ownerId);
+    if (!owner || owner.isAI || !owner.alive || owner.jailTurns > 0) return false;
+    const rel = getRelation(next.relations, p.id, owner.id);
+    return rel.status !== 'truce';
+  });
+
+  if (
+    !next.activeTurfAttack &&
+    humanTerritories.length > 0 &&
+    next.round >= 5 &&
+    Math.random() < 0.14 + next.escalation * 0.06
+  ) {
+    const [locIdRaw, terr] = humanTerritories[randInt(0, humanTerritories.length - 1)];
+    const locId = locIdRaw as LocationId;
+    const victim = next.players.find((pl) => pl.id === terr!.ownerId)!;
+    const scannerBlocks = hasUpgrade(victim, 'scanner') && Math.random() < 0.35;
+    if (!scannerBlocks) {
+      p.x = LOCATIONS[locId].x;
+      p.y = LOCATIONS[locId].y;
+      next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
+      next.relations = setRelation(next.relations, p.id, victim.id, {
+        status: 'war',
+        truceTurns: 0,
+        tension: 90,
+      });
+      next.activeTurfAttack = {
+        attackerId: p.id,
+        attackerName: p.name,
+        attackerColor: p.color,
+        locationId: locId,
+        enemyHp: 58 + Math.min(85, p.gangPower + rank.level * 8),
+        enemyPower: 16 + Math.min(34, Math.round(p.gangPower * 0.45) + rank.level * 3),
+      };
+      return addLog(
+        next,
+        `ALARM! ${p.name} greift dein Revier (${LOCATIONS[locId].shortName}) an!`,
+        'bad'
+      );
+    }
   }
 
-  // KI versucht freies Schutzgeld-Gebiet zu übernehmen
-  const freeExtort = LOCATION_LIST.filter(
-    (l) => l.extortable && !next.territories[l.id]
-  );
+  // 5. Freies Schutzgeld-Gebiet übernehmen
+  const freeExtort = LOCATION_LIST.filter((l) => l.extortable && !next.territories[l.id]);
   if (freeExtort.length > 0 && rank.level >= 2 && Math.random() < 0.45) {
     const target = freeExtort[randInt(0, freeExtort.length - 1)];
     p.x = target.x;
@@ -647,11 +1270,11 @@ export function executeAITurn(state: GameState, playerIndex: number): GameState 
     }
   }
 
-  // Sonst: KI zieht auf ein Verbrechen / Schmuggel los
+  // 6. Standard-Aktion (Schmuggel / Einbruch / Untertauchen)
   const roll = Math.random();
-  if (roll < 0.5) {
-    const gain = Math.round(randInt(160, 420 + rank.level * 140) * diffMult);
-    const pts = Math.round(randInt(55, 115 + rank.level * 25) * diffMult);
+  if (roll < 0.55) {
+    const gain = Math.round(randInt(160, 420 + rank.level * 130) * diffMult);
+    const pts = Math.round(randInt(55, 115 + rank.level * 22) * diffMult);
     p.cash += gain;
     p.points += pts;
     p.wanted = Math.min(100, p.wanted + randInt(4, 11));
@@ -660,31 +1283,84 @@ export function executeAITurn(state: GameState, playerIndex: number): GameState 
     p.x = spot.x;
     p.y = spot.y;
     next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
-    return addLog(next, `${p.name} macht Beute bei ${spot.shortName} (+${pts} Pkt.).`, 'info');
-  } else if (roll < 0.78 && rank.level >= 4) {
-    const gain = Math.round(randInt(650, 1450) * diffMult);
+    return addLog(next, `${p.name} macht Geschäfte bei ${spot.shortName} (+${pts} Pkt.).`, 'info');
+  } else if (roll < 0.8 && rank.level >= 4) {
+    const gain = Math.round(randInt(650, 1400) * diffMult);
     p.cash += gain;
-    p.points += Math.round(180 * diffMult);
-    p.wanted = Math.min(100, p.wanted + 16);
+    p.points += Math.round(175 * diffMult);
+    p.wanted = Math.min(100, p.wanted + 15);
     p.x = LOCATIONS.jeweler.x;
     p.y = LOCATIONS.jeweler.y;
     next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
     return addLog(next, `${p.name} verübt einen Coup beim Juwelier!`, 'warn');
   } else {
-    // Polizei schnappt KI kurz
-    p.wanted = Math.max(0, p.wanted - 18);
     if (p.wanted > 45 && Math.random() < 0.45) {
       p.jailTurns = 2;
+      p.wanted = Math.max(0, p.wanted - 20);
       p.x = LOCATIONS.police.x;
       p.y = LOCATIONS.police.y;
       next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
       return addLog(next, `${p.name} wurde von der Polizei verhaftet (2 Mon. Knast)!`, 'good');
     }
+    p.wanted = Math.max(0, p.wanted - 14);
     p.x = LOCATIONS.hotel.x;
     p.y = LOCATIONS.hotel.y;
     next.players = next.players.map((pl, i) => (i === playerIndex ? p : pl));
     return addLog(next, `${p.name} taucht im Hotel Palace unter.`, 'info');
   }
+}
+
+// --- Abwärtskompatible Migration für alte Disketten-Saves ---
+export function normalizeLoadedState(raw: GameState): GameState {
+  const effect = raw.worldEffect ?? WORLD_EFFECTS[0];
+  const market = raw.market?.goods ? raw.market : generateMarketPrices(effect);
+  const players: Player[] = (raw.players ?? []).map((p, idx) => {
+    const goods: Record<GoodId, number> = p.goods
+      ? {
+          whisky: p.goods.whisky ?? 0,
+          cigars: p.goods.cigars ?? 0,
+          silk: p.goods.silk ?? 0,
+          morphine: p.goods.morphine ?? 0,
+        }
+      : { whisky: p.booze ?? 0, cigars: 0, silk: 0, morphine: 0 };
+    const rank = getRank(p.points ?? 0);
+    return {
+      ...p,
+      goods,
+      booze: goods.whisky,
+      specialists: Array.isArray(p.specialists) ? p.specialists : [],
+      upgrades: Array.isArray(p.upgrades) ? p.upgrades : [],
+      contracts:
+        Array.isArray(p.contracts) && p.contracts.length > 0
+          ? p.contracts
+          : [generateContract(rank.level, idx * 10 + 1), generateContract(rank.level, idx * 10 + 2)],
+      contractsCompleted: p.contractsCompleted ?? 0,
+    };
+  });
+
+  const normalized: GameState = {
+    ...raw,
+    players,
+    relations: raw.relations ?? {},
+    roadblock: raw.roadblock ?? { x: 0, y: 0, active: false, turnsLeft: 0 },
+    market,
+    worldEffect: effect,
+    escalation: raw.escalation ?? 1,
+    activeLocation: null,
+    activeCombat: null,
+    activeCasino: false,
+    activeCourt: null,
+    activeHeistPlan: null,
+    activeSafeCrack: null,
+    activeChase: null,
+    activeHotwire: null,
+    activeEvent: null,
+    activeTurfAttack: null,
+    turnSummary: null,
+    phase: 'PLAYING',
+  };
+  normalized.escalation = computeEscalation(normalized);
+  return normalized;
 }
 
 // --- 1541 Disketten Save/Load (localStorage) ---
@@ -711,6 +1387,12 @@ export function saveGameToSlot(slot: number, state: GameState): boolean {
       activeCombat: null,
       activeCasino: false,
       activeCourt: null,
+      activeHeistPlan: null,
+      activeSafeCrack: null,
+      activeChase: null,
+      activeHotwire: null,
+      activeEvent: null,
+      activeTurfAttack: null,
       turnSummary: null,
       phase: 'PLAYING',
     };
@@ -743,7 +1425,7 @@ export function loadGameFromSlot(slot: number): GameState | null {
     const raw = localStorage.getItem(`${SAVE_STORAGE_PREFIX}${slot}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { state: GameState };
-    return parsed.state ?? null;
+    return parsed.state ? normalizeLoadedState(parsed.state) : null;
   } catch {
     return null;
   }

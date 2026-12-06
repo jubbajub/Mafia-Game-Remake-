@@ -1,11 +1,16 @@
 import type {
   CarDef,
   GangRoleDef,
+  GoodDef,
+  GoodId,
+  HideoutUpgradeDef,
   LocationDef,
   LocationId,
   MapTile,
   RankDef,
+  SpecialistDef,
   WeaponDef,
+  WorldEffect,
 } from './types';
 
 // Authentische Commodore 64 VIC-II 16-Farben-Palette (Colodore / Pepto)
@@ -47,6 +52,13 @@ export const MONTH_NAMES = [
   'JUL', 'AUG', 'SEP', 'OKT', 'NOV', 'DEZ',
 ];
 
+export const ESCALATION_LABELS: Record<1 | 2 | 3 | 4, { label: string; color: string }> = {
+  1: { label: 'RUHIG', color: C64.lightGreen },
+  2: { label: 'ANGESPANNT', color: C64.yellow },
+  3: { label: 'HEISS', color: C64.orange },
+  4: { label: 'AUSNAHMEZUST.', color: C64.lightRed },
+};
+
 export const MAP_COLS = 12;
 export const MAP_ROWS = 9;
 
@@ -55,7 +67,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'bank',
     name: 'FIRST NATIONAL BANK',
     shortName: 'BANK',
-    subtitle: 'Konto, Zinsen & Tresor-Überfall',
+    subtitle: 'Konto, Zinsen & Tresor-Coup',
     x: 2,
     y: 1,
     color: C64.yellow,
@@ -88,7 +100,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'jeweler',
     name: 'JUWELIER TIFFANY',
     shortName: 'JUWELIER',
-    subtitle: 'Einbruch & Schutzgeld',
+    subtitle: 'Tresor-Einbruch, Seide & Schutzgeld',
     x: 1,
     y: 3,
     color: C64.cyan,
@@ -101,7 +113,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'hotel',
     name: 'HOTEL PALACE',
     shortName: 'HOTEL',
-    subtitle: 'Unterschlupf, Heilung & Anteile',
+    subtitle: 'Unterschlupf-Upgrades, Zigarren & Anteile',
     x: 4,
     y: 3,
     color: C64.purple,
@@ -115,7 +127,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'casino',
     name: 'GRAND CASINO',
     shortName: 'CASINO',
-    subtitle: 'Roulette, Slots & Schutzgeld',
+    subtitle: 'Roulette, Slots, 17 & 4 · VIP-Markt',
     x: 7,
     y: 3,
     color: C64.lightRed,
@@ -131,7 +143,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'hospital',
     name: 'ST. MERCY HOSPITAL',
     shortName: 'KLINIK',
-    subtitle: 'Behandlung & Wundversorgung',
+    subtitle: 'Heilung & Apotheken-Hintertür',
     x: 10,
     y: 3,
     color: C64.white,
@@ -153,7 +165,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'pub_angel',
     name: 'ZUM BLAUEN ENGEL',
     shortName: 'KNEIPE',
-    subtitle: 'Jobs, Bande anheuern & Whisky',
+    subtitle: 'Bande, Spezialisten & Schwarzmarkt',
     x: 4,
     y: 5,
     color: C64.orange,
@@ -169,7 +181,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'shops',
     name: 'MAXWELL ST. LÄDEN',
     shortName: 'LÄDEN',
-    subtitle: 'Schutzgeld & Blüten waschen',
+    subtitle: 'Schutzgeld, Seide & Blüten waschen',
     x: 7,
     y: 5,
     color: C64.lightGreen,
@@ -193,7 +205,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'garage',
     name: "MIKE'S AUTOHAUS",
     shortName: 'AUTOS',
-    subtitle: 'Wagen kaufen, reparieren & klauen',
+    subtitle: 'Wagen kaufen, reparieren & kurzschließen',
     x: 1,
     y: 7,
     color: C64.cyan,
@@ -215,7 +227,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'forger',
     name: 'BLÜTEN-EDE',
     shortName: 'BLÜTEN',
-    subtitle: 'Falschgeld-Druckerei',
+    subtitle: 'Falschgeld & Morphium-Ankauf',
     x: 6,
     y: 7,
     color: C64.purple,
@@ -226,7 +238,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'station',
     name: 'UNION STATION',
     shortName: 'BAHNHOF',
-    subtitle: 'Diebstahl, Whisky & Postzug',
+    subtitle: 'Whisky, Seide & Postzug-Coup',
     x: 8,
     y: 7,
     color: C64.brown,
@@ -237,7 +249,7 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
     id: 'harbor_bar',
     name: 'HAFEN-DESTILLE',
     shortName: 'HAFEN',
-    subtitle: 'Günstiger Schmuggel-Alkohol',
+    subtitle: 'Whisky & Kuban. Zigarren (Import)',
     x: 10,
     y: 7,
     color: C64.green,
@@ -248,29 +260,149 @@ export const LOCATIONS: Record<LocationId, LocationDef> = {
 
 export const LOCATION_LIST: LocationDef[] = Object.values(LOCATIONS);
 
+export const GOODS: Record<GoodId, GoodDef> = {
+  whisky: {
+    id: 'whisky',
+    name: 'Schmuggel-Whisky',
+    shortName: 'Whisky',
+    unit: 'Fass',
+    minBuy: 60,
+    maxBuy: 115,
+    minSell: 145,
+    maxSell: 245,
+    wantedPerUnit: 2,
+    pointsPerUnit: 18,
+    buyAt: ['harbor_bar', 'station'],
+    sellAt: ['pub_angel', 'casino'],
+    riskLabel: 'Mittel',
+  },
+  cigars: {
+    id: 'cigars',
+    name: 'Kuban. Zigarren',
+    shortName: 'Zigarren',
+    unit: 'Kiste',
+    minBuy: 40,
+    maxBuy: 75,
+    minSell: 95,
+    maxSell: 155,
+    wantedPerUnit: 1,
+    pointsPerUnit: 12,
+    buyAt: ['harbor_bar'],
+    sellAt: ['hotel', 'casino'],
+    riskLabel: 'Niedrig',
+  },
+  silk: {
+    id: 'silk',
+    name: 'Schmuggel-Seide',
+    shortName: 'Seide',
+    unit: 'Ballen',
+    minBuy: 95,
+    maxBuy: 170,
+    minSell: 210,
+    maxSell: 350,
+    wantedPerUnit: 2,
+    pointsPerUnit: 25,
+    buyAt: ['station'],
+    sellAt: ['shops', 'jeweler'],
+    riskLabel: 'Mittel',
+  },
+  morphine: {
+    id: 'morphine',
+    name: 'Morphium-Koffer',
+    shortName: 'Morphium',
+    unit: 'Koffer',
+    minBuy: 190,
+    maxBuy: 290,
+    minSell: 390,
+    maxSell: 610,
+    wantedPerUnit: 5,
+    pointsPerUnit: 42,
+    buyAt: ['hospital'],
+    sellAt: ['pub_angel', 'forger'],
+    riskLabel: 'HOCH!',
+  },
+};
+
+export const GOOD_IDS: GoodId[] = ['whisky', 'cigars', 'silk', 'morphine'];
+
+export const SPECIALISTS: SpecialistDef[] = [
+  {
+    id: 'safecracker',
+    name: 'Safeknacker',
+    nickname: 'Flinke Finger',
+    hireCost: 1100,
+    monthlyWage: 160,
+    minRank: 2,
+    effectText: 'Breitere Tresor-Zone (+50%) & +20% Tresor-Beute',
+  },
+  {
+    id: 'driver',
+    name: 'Fluchtfahrer',
+    nickname: 'Nitro-Nick',
+    hireCost: 1250,
+    monthlyWage: 175,
+    minRank: 1,
+    effectText: '+2 Bewegungspunkte/Runde & +1 Schild bei Verfolgung',
+  },
+  {
+    id: 'lawyer',
+    name: 'Consigliere',
+    nickname: 'Anwalt Saul',
+    hireCost: 1450,
+    monthlyWage: 210,
+    minRank: 2,
+    effectText: '-30% Kaution & Bestechung, +20% Freispruch-Chance',
+  },
+  {
+    id: 'accountant',
+    name: 'Buchhalter',
+    nickname: 'Zahlen-Louie',
+    hireCost: 1600,
+    monthlyWage: 190,
+    minRank: 3,
+    effectText: '+15% Schutzgeld/Immobilien & sicheres Blüten-Waschen',
+  },
+];
+
+export const HIDEOUT_UPGRADES: HideoutUpgradeDef[] = [
+  {
+    id: 'cellar',
+    name: 'Geheimkeller',
+    cost: 1600,
+    effectText: '+6 Lagerplatz für alle Schmuggelwaren',
+  },
+  {
+    id: 'armory',
+    name: 'Waffenlager',
+    cost: 2400,
+    effectText: '+12 permanente Kampfkraft für deine Bande',
+  },
+  {
+    id: 'scanner',
+    name: 'Polizei-Funkscanner',
+    cost: 2100,
+    effectText: '-35% Risiko für Razzien & Hinterhalte',
+  },
+];
+
 export function buildChicagoGrid(): MapTile[][] {
   const grid: MapTile[][] = [];
   for (let y = 0; y < MAP_ROWS; y++) {
     const row: MapTile[] = [];
     for (let x = 0; x < MAP_COLS; x++) {
       let kind: MapTile['kind'] = 'block';
-      // Lake Michigan am rechten Rand (Spalte 11)
       if (x === 11) {
         kind = 'water';
-      }
-      // Hauptstraßen (Raster wie Chicago Loop)
-      else if (y === 0 || y === 2 || y === 4 || y === 6 || y === 8) {
+      } else if (y === 0 || y === 2 || y === 4 || y === 6 || y === 8) {
         kind = 'road';
       } else if (x === 0 || x === 3 || x === 9) {
         kind = 'road';
       } else if (x === 6 && (y === 1 || y === 3 || y === 5)) {
         kind = 'road';
       }
-      // Grant Park / Stadtpark
       if ((x === 10 && y === 1) || (x === 2 && y === 3) || (x === 5 && y === 5)) {
         kind = 'park';
       }
-      // Hochbahn (El-Train) Dekor-Streifen oben/unten an Gleis-Blöcken
       if (y === 7 && x === 7) {
         kind = 'rail';
       }
@@ -305,7 +437,7 @@ export const CARS: CarDef[] = [
   { id: 'ford_t', name: 'Ford Modell T', price: 950, moves: 7, cargo: 4, armor: 5, desc: 'Klapprig, aber schneller als zu Fuß.' },
   { id: 'buick', name: 'Buick Sedan', price: 2400, moves: 10, cargo: 8, armor: 12, desc: 'Solider Schmuggler-Wagen.' },
   { id: 'cadillac', name: 'Cadillac V8', price: 5200, moves: 13, cargo: 12, armor: 18, desc: 'Schnellstes Fluchtauto Chicagos.' },
-  { id: 'packard', name: 'Gepanz. Packard', price: 9800, moves: 12, cargo: 10, armor: 40, desc: 'Schussfest für Bandenkriege.' },
+  { id: 'packard', name: 'Gepanz. Packard', price: 9800, moves: 12, cargo: 10, armor: 40, desc: 'Schussfest (+1 Chase-Schild).' },
 ];
 
 export const GANG_ROLES: GangRoleDef[] = [
@@ -327,19 +459,67 @@ export const RANKS: RankDef[] = [
   { level: 9, title: 'Chef d. Unterwelt', minPoints: 8500, respectBonus: 80 },
 ];
 
-export const HEADLINES = [
-  { title: 'PROHIBITION VERSCHÄRFT!', body: 'Whisky-Preise in den Kneipen ziehen spürbar an.' },
-  { title: 'RAZZIA IM HAFENVIERTEL', body: 'Die Polizei kontrolliert verstärkt den Loop.' },
-  { title: 'WHISKY-SCHIFF ANGEKOMMEN', body: 'Schmuggler bieten Fässer am Hafen günstig an.' },
-  { title: 'KORRUPTIONSSKANDAL!', body: 'Einige Beamte nehmen wieder diskrete Spenden an.' },
-  { title: 'BANKGESCHÄFT BOOMT', body: 'Die First National meldet volle Tresore.' },
-  { title: 'RUHIGE NACHT IN CHICAGO', body: 'Nur drei Schießereien auf der Maxwell Street.' },
-  { title: 'BÜRGERMEISTER WARNT', body: '„Wir werden die Unterwelt zerschlagen!“' },
-  { title: 'CASINO-FIEBER', body: 'Hohe Einsätze im Grand Casino gemeldet.' },
+export const WORLD_EFFECTS: WorldEffect[] = [
+  {
+    id: 'prohibition_spike',
+    title: 'PROHIBITION VERSCHÄRFT!',
+    body: 'Trockene Kehlen in Chicago — Kneipen & Casino zahlen Höchstpreise für Whisky.',
+    effectBadge: 'WHISKY-VERKAUF +35%',
+    priceBoostGood: 'whisky',
+  },
+  {
+    id: 'whisky_ship',
+    title: 'SCHMUGGLER-SCHIFF GELANDET',
+    body: 'Am Lake Michigan werden günstige Fässer abgeladen.',
+    effectBadge: 'WHISKY-EINKAUF -25%',
+    priceDropGood: 'whisky',
+  },
+  {
+    id: 'cigar_boom',
+    title: 'GALA IM HOTEL PALACE',
+    body: 'Die High Society sucht dringend kubanische Zigarren.',
+    effectBadge: 'ZIGARREN-BOOM +40%',
+    priceBoostGood: 'cigars',
+  },
+  {
+    id: 'silk_rush',
+    title: 'MODEWELLE AUF DER MAXWELL ST.',
+    body: 'Boutiquen & Juweliere reißen sich um Schmuggel-Seide.',
+    effectBadge: 'SEIDE-BOOM +35%',
+    priceBoostGood: 'silk',
+  },
+  {
+    id: 'clinic_shortage',
+    title: 'APOTHEKEN-ENGPASS',
+    body: 'Die Unterwelt zahlt Spitzenpreise für Morphium-Koffer.',
+    effectBadge: 'MORPHIUM +35%',
+    priceBoostGood: 'morphine',
+  },
+  {
+    id: 'police_crackdown',
+    title: 'GROSSRAZZIA IM LOOP!',
+    body: 'Polizei errichtet Straßensperren und patrouilliert verstärkt.',
+    effectBadge: 'STRASSENSPERRE AKTIV',
+    policeBoost: true,
+  },
+  {
+    id: 'corruption_wave',
+    title: 'KORRUPTIONSSKANDAL!',
+    body: 'Beamte im Präsidium nehmen heute besonders günstige „Spenden“ an.',
+    effectBadge: 'BESTECHUNG -25%',
+    bribeDiscount: true,
+  },
+  {
+    id: 'casino_night',
+    title: 'GLÜCKSNACHT IN CHICAGO',
+    body: 'Hohe Einsätze & volle Kassen im Grand Casino.',
+    effectBadge: 'CASINO-FIEBER',
+    casinoBonus: true,
+  },
 ];
 
 export const BASE_FOOT_MOVES = 4;
-export const BASE_FOOT_CARGO = 2;
+export const BASE_FOOT_CARGO = 3;
 export const LOAN_DEADLINE_ROUNDS = 6;
 export const LOAN_INTEREST_RATE = 0.12;
 export const INVESTMENT_INTEREST_RATE = 0.08;

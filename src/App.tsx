@@ -20,16 +20,30 @@ import { sidAudio } from './audio/sidAudio';
 import { ChicagoMapCanvas } from './canvas/ChicagoMapCanvas';
 import { C64BootScreen } from './components/C64BootScreen';
 import { CasinoModal } from './components/CasinoModal';
+import { ChaseModal } from './components/ChaseModal';
 import { CourtModal } from './components/CourtModal';
 import { DiskModal } from './components/DiskModal';
+import { EventModal, TurfAttackModal } from './components/EventModal';
 import { GameOverScreen } from './components/GameOverScreen';
+import { HeistPlannerModal } from './components/HeistPlannerModal';
+import { HotwireModal } from './components/HotwireModal';
 import { LocationModal } from './components/LocationModal';
+import { SafeCrackModal } from './components/SafeCrackModal';
 import { ShootoutModal } from './components/ShootoutModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TurnSummaryOverlay } from './components/TurnSummaryOverlay';
-import { CHICAGO_GRID, LOCATIONS } from './game/constants';
+import {
+  CARS,
+  CHICAGO_GRID,
+  ESCALATION_LABELS,
+  GOOD_IDS,
+  GOODS,
+  LOCATIONS,
+  SPECIALISTS,
+} from './game/constants';
 import {
   addLog,
+  advanceContracts,
   advanceWorldEvents,
   checkVictory,
   createInitialGameState,
@@ -39,22 +53,31 @@ import {
   formatDate,
   formatMoney,
   getCar,
+  getChaseShields,
   getCombatPower,
   getMaxCargo,
   getNextRank,
   getRank,
+  getRelation,
+  getTotalGoods,
   getWeapon,
+  hasSpecialist,
   isWalkable,
   listSaveSlots,
   loadGameFromSlot,
   processMonthlyLedgerForPlayer,
   randInt,
+  resolveRandomEventChoice,
+  rollRandomEvent,
   saveGameToSlot,
+  setRelation,
 } from './game/engine';
 import type {
   CombatEnemy,
   GameConfig,
   GameState,
+  HeistApproach,
+  HeistPlanState,
   LocationId,
   Player,
   SaveSlotMeta,
@@ -71,7 +94,7 @@ export default function App() {
     listSaveSlots()
   );
   const [hoveredLoc, setHoveredLoc] = useState<LocationId | null>(null);
-  const [sideTab, setSideTab] = useState<'status' | 'log' | 'ranks'>('status');
+  const [sideTab, setSideTab] = useState<'status' | 'jobs' | 'ranks' | 'log'>('status');
 
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots());
@@ -97,13 +120,31 @@ export default function App() {
     setSideTab('status');
   };
 
-  // --- Verhaftung / Gericht auslösen ---
+  const hasAnyModal = (s: GameState | null) =>
+    Boolean(
+      !s ||
+        s.activeLocation ||
+        s.activeCombat ||
+        s.activeCasino ||
+        s.activeCourt ||
+        s.activeHeistPlan ||
+        s.activeSafeCrack ||
+        s.activeChase ||
+        s.activeHotwire ||
+        s.activeEvent ||
+        s.activeTurfAttack ||
+        s.turnSummary
+    );
+
+  // --- Verhaftung / Gericht auslösen (mit Consigliere-Rabatt) ---
   const triggerArrest = useCallback((charge: string, baseSentence: number) => {
     setGameState((prev) => {
       if (!prev) return prev;
       const p = prev.players[prev.currentPlayerIndex];
       const rank = getRank(p.points);
-      const bailCost = Math.max(250, baseSentence * 360 + rank.level * 120);
+      const hasLawyer = hasSpecialist(p, 'lawyer');
+      const mult = hasLawyer ? 0.7 : 1;
+      const bailCost = Math.max(180, Math.round((baseSentence * 360 + rank.level * 120) * mult));
       const lawyerCost = Math.round(bailCost * 0.55);
       const bribeCost = Math.round(bailCost * 0.7);
       return {
@@ -111,6 +152,10 @@ export default function App() {
         activeLocation: null,
         activeCasino: false,
         activeCombat: null,
+        activeHeistPlan: null,
+        activeSafeCrack: null,
+        activeChase: null,
+        activeHotwire: null,
         activeCourt: {
           playerId: p.id,
           charge,
@@ -118,6 +163,7 @@ export default function App() {
           lawyerCost,
           bribeCost,
           baseSentence,
+          hasConsigliere: hasLawyer,
           resolved: false,
         },
       };
@@ -132,6 +178,8 @@ export default function App() {
         ...prev,
         activeLocation: null,
         activeCasino: false,
+        activeHeistPlan: null,
+        activeSafeCrack: null,
         activeCombat: {
           enemy,
           playerCover: false,
@@ -143,139 +191,300 @@ export default function App() {
     });
   }, []);
 
-  // --- Spieler bewegen (Klick auf Ziel oder 1 Schritt) ---
-  const movePlayerTo = useCallback(
-    (tx: number, ty: number) => {
-      setGameState((prev) => {
-        if (
-          !prev ||
-          prev.phase !== 'PLAYING' ||
-          prev.activeLocation ||
-          prev.activeCombat ||
-          prev.activeCasino ||
-          prev.activeCourt ||
-          prev.turnSummary
-        ) {
-          return prev;
-        }
-        const p = prev.players[prev.currentPlayerIndex];
-        if (!p || !p.alive || p.isAI) return prev;
-        if (p.jailTurns > 0) {
-          sidAudio.error();
-          return addLog(prev, `${p.name} sitzt noch ${p.jailTurns} Monat(e) im Knast.`, 'bad');
-        }
+  // --- Überfall-Planer starten ---
+  const startHeistPlan = useCallback((plan: HeistPlanState) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        activeLocation: null,
+        activeHeistPlan: plan,
+      };
+    });
+  }, []);
 
-        // Klick auf eigenes Gebäude -> direkt betreten
-        if (p.x === tx && p.y === ty) {
-          const tile = CHICAGO_GRID[ty][tx];
-          if (tile.locationId) {
-            sidAudio.enterBuilding();
-            return { ...prev, activeLocation: tile.locationId };
-          }
-          return prev;
-        }
+  // --- Taktik aus Überfall-Planer ausführen ---
+  const handleSelectHeistApproach = (approach: HeistApproach) => {
+    setGameState((prev) => {
+      if (!prev || !prev.activeHeistPlan) return prev;
+      const plan = prev.activeHeistPlan;
+      let p = { ...prev.players[prev.currentPlayerIndex] };
+      const hasSafe = hasSpecialist(p, 'safecracker');
+      const hasLawyer = hasSpecialist(p, 'lawyer');
+      const discount = (hasLawyer ? 0.7 : 1) * (prev.worldEffect?.bribeDiscount ? 0.75 : 1);
+      const bribeCost = Math.max(80, Math.round(plan.bribeCost * discount));
 
-        const path = findPath(p.x, p.y, tx, ty);
-        if (!path || path.length === 0) {
-          sidAudio.error();
-          return prev;
-        }
-        if (path.length > p.movesLeft) {
-          sidAudio.error();
-          return addLog(
-            prev,
-            `Zu weit entfernt (${path.length} Felder, nur ${p.movesLeft} BP übrig).`,
-            'warn'
-          );
-        }
+      if (approach === 'bribe') {
+        if (p.cash < bribeCost) return prev;
+        p = { ...p, cash: p.cash - bribeCost };
+      }
 
-        sidAudio.stepMove(Boolean(p.carId && p.carCondition > 15));
+      const nextPlayers = prev.players.map((pl, i) =>
+        i === prev.currentPlayerIndex ? p : pl
+      );
 
-        const updatedPlayer: Player = {
-          ...p,
-          x: tx,
-          y: ty,
-          movesLeft: p.movesLeft - path.length,
-          carCondition: p.carId ? Math.max(10, p.carCondition - 1) : p.carCondition,
-        };
-
-        let next: GameState = {
+      // 1. Autodiebstahl -> Kurzschließen-Minispiel
+      if (plan.target === 'car_theft') {
+        const stolen = CARS[Math.random() < (approach === 'bribe' ? 0.45 : 0.72) ? 0 : 1];
+        return {
           ...prev,
-          players: prev.players.map((pl, i) =>
-            i === prev.currentPlayerIndex ? updatedPlayer : pl
-          ),
+          players: nextPlayers,
+          activeHeistPlan: null,
+          activeHotwire: {
+            carId: stolen.id,
+            carName: stolen.name,
+            approach,
+          },
         };
+      }
 
-        // 1. Geldtransporter abgefangen?
-        if (next.armoredCar.active && next.armoredCar.x === tx && next.armoredCar.y === ty) {
-          sidAudio.siren();
-          const loot = next.armoredCar.loot ?? 6000;
-          return {
-            ...next,
-            activeCombat: {
-              enemy: {
-                name: 'Geldtransporter-Eskorte',
-                type: 'armored',
-                hp: next.difficulty === 'hard' ? 190 : 155,
-                maxHp: next.difficulty === 'hard' ? 190 : 155,
-                power: next.difficulty === 'hard' ? 44 : 34,
-                count: 4,
-                rewardCash: loot,
-                rewardPoints: 950,
-                wantedGain: 35,
-                onWinAction: 'armored_heist',
-              },
-              playerCover: false,
-              round: 1,
-              log: [`Überfall auf den Geldtransporter (${formatMoney(loot)})!`],
-              finished: false,
+      const rawLoot = randInt(plan.baseLootMin, plan.baseLootMax);
+      const safeBonus = hasSafe ? 1.2 : 1;
+
+      // 2. Geldtransporter -> direkt Gefecht (+ Chase danach!)
+      if (plan.target === 'armored') {
+        const weaken = approach === 'bribe' ? 0.7 : 1;
+        const lootMult = approach === 'brutal' ? 1.2 : 1;
+        return {
+          ...prev,
+          players: nextPlayers,
+          activeHeistPlan: null,
+          activeCombat: {
+            enemy: {
+              name: 'Geldtransporter-Eskorte',
+              type: 'armored',
+              hp: Math.round(plan.enemyHp * weaken),
+              maxHp: Math.round(plan.enemyHp * weaken),
+              power: Math.round(plan.enemyPower * weaken),
+              count: 4,
+              rewardCash: Math.round(rawLoot * lootMult),
+              rewardPoints: plan.rewardPoints,
+              wantedGain: approach === 'bribe' ? Math.round(plan.wantedGain * 0.65) : plan.wantedGain,
+              triggerChaseOnWin: true,
+              onWinAction: 'armored_heist',
             },
-          };
-        }
+            playerCover: false,
+            round: 1,
+            log: [
+              approach === 'bribe'
+                ? 'Insider-Tipp greift! Die Eskorte ist überrascht und 30% schwächer!'
+                : 'Frontalangriff auf den Geldtransporter (+20% Beute)!',
+            ],
+            finished: false,
+          },
+        };
+      }
 
-        // 2. Polizeistreife getroffen bei Fahndung >= 20?
-        if (
-          next.police.active &&
-          next.police.x === tx &&
-          next.police.y === ty &&
-          updatedPlayer.wanted >= 20
-        ) {
-          sidAudio.siren();
-          return {
-            ...next,
-            activeCombat: {
-              enemy: {
-                name: 'Chicago Police Streife',
-                type: 'police',
-                hp: 65 + Math.round(updatedPlayer.wanted * 0.6),
-                maxHp: 65 + Math.round(updatedPlayer.wanted * 0.6),
-                power: 18 + Math.round(updatedPlayer.wanted * 0.25),
-                count: 2,
-                rewardCash: 0,
-                rewardPoints: 180,
-                wantedGain: 20,
-                onWinAction: 'police_escape',
-              },
-              playerCover: false,
-              round: 1,
-              log: ['„HALT! POLIZEI!“ Eine Streife stellt dich!'],
-              finished: false,
+      // 3. Bank / Juwelier / Postzug: Brachial -> sofort Schießerei (+ Chase!)
+      if (approach === 'brutal') {
+        const actionMap = {
+          bank: 'bank_heist',
+          jeweler: 'jeweler_heist',
+          train: 'train_heist',
+        } as const;
+        return {
+          ...prev,
+          players: nextPlayers,
+          activeHeistPlan: null,
+          activeCombat: {
+            enemy: {
+              name: `${plan.title.split('—')[0].trim()} Wachen`,
+              type: plan.target === 'bank' ? 'police' : 'guard',
+              hp: plan.enemyHp,
+              maxHp: plan.enemyHp,
+              power: plan.enemyPower,
+              count: 3,
+              rewardCash: Math.round(rawLoot * 1.2),
+              rewardPoints: plan.rewardPoints + 80,
+              wantedGain: plan.wantedGain + 8,
+              triggerChaseOnWin: true,
+              onWinAction: actionMap[plan.target],
             },
-          };
-        }
+            playerCover: false,
+            round: 1,
+            log: ['Brachialer Überfall (+20% Beute)! Alarm schrillt!'],
+            finished: false,
+          },
+        };
+      }
 
-        // 3. Gebäude betreten?
+      // 4. Bank / Juwelier / Postzug: Leise oder Bestechung -> Tresorknacker-Minispiel!
+      const isBribe = approach === 'bribe';
+      const baseZone = plan.target === 'jeweler' ? 16 : 13;
+      const zoneWidth = Math.round(baseZone * (hasSafe ? 1.5 : 1) * (isBribe ? 1.35 : 1));
+      const speed = (plan.target === 'jeweler' ? 3.5 : 4.2) * (isBribe ? 0.78 : 1);
+      const stages = plan.target === 'jeweler' ? 2 : 3;
+      const actionMap = {
+        bank: 'bank_heist',
+        jeweler: 'jeweler_heist',
+        train: 'train_heist',
+      } as const;
+
+      return {
+        ...prev,
+        players: nextPlayers,
+        activeHeistPlan: null,
+        activeSafeCrack: {
+          target: plan.target,
+          title: plan.title.split('—')[0].trim(),
+          stages,
+          zoneWidth,
+          speed,
+          lootCash: Math.round(rawLoot * safeBonus),
+          rewardPoints: plan.rewardPoints,
+          wantedGain: Math.round(plan.wantedGain * (isBribe ? 0.45 : 0.65)),
+          fallbackEnemy: {
+            name: 'Alarmierte Wachen',
+            type: plan.target === 'bank' ? 'police' : 'guard',
+            hp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
+            maxHp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
+            power: Math.round(plan.enemyPower * (isBribe ? 0.75 : 1)),
+            count: 3,
+            rewardCash: Math.round(rawLoot * safeBonus),
+            rewardPoints: plan.rewardPoints,
+            wantedGain: plan.wantedGain,
+            triggerChaseOnWin: true,
+            onWinAction: actionMap[plan.target],
+          },
+        },
+      };
+    });
+  };
+
+  // --- Spieler bewegen ---
+  const movePlayerTo = useCallback((tx: number, ty: number) => {
+    setGameState((prev) => {
+      if (!prev || prev.phase !== 'PLAYING' || hasAnyModal(prev)) return prev;
+      const p = prev.players[prev.currentPlayerIndex];
+      if (!p || !p.alive || p.isAI) return prev;
+      if (p.jailTurns > 0) {
+        sidAudio.error();
+        return addLog(prev, `${p.name} sitzt noch ${p.jailTurns} Monat(e) im Knast.`, 'bad');
+      }
+
+      if (p.x === tx && p.y === ty) {
         const tile = CHICAGO_GRID[ty][tx];
         if (tile.locationId) {
           sidAudio.enterBuilding();
-          next.activeLocation = tile.locationId;
+          return { ...prev, activeLocation: tile.locationId };
         }
+        return prev;
+      }
 
-        return next;
-      });
-    },
-    []
-  );
+      const path = findPath(p.x, p.y, tx, ty);
+      if (!path || path.length === 0) {
+        sidAudio.error();
+        return prev;
+      }
+      if (path.length > p.movesLeft) {
+        sidAudio.error();
+        return addLog(
+          prev,
+          `Zu weit entfernt (${path.length} Felder, nur ${p.movesLeft} BP übrig).`,
+          'warn'
+        );
+      }
+
+      sidAudio.stepMove(Boolean(p.carId && p.carCondition > 15));
+
+      const updatedPlayer: Player = {
+        ...p,
+        x: tx,
+        y: ty,
+        movesLeft: p.movesLeft - path.length,
+        carCondition: p.carId ? Math.max(10, p.carCondition - 1) : p.carCondition,
+      };
+
+      let next: GameState = {
+        ...prev,
+        players: prev.players.map((pl, i) =>
+          i === prev.currentPlayerIndex ? updatedPlayer : pl
+        ),
+      };
+
+      // 1. Geldtransporter -> Überfall-Planer!
+      if (next.armoredCar.active && next.armoredCar.x === tx && next.armoredCar.y === ty) {
+        sidAudio.siren();
+        const loot = next.armoredCar.loot ?? 6200;
+        return {
+          ...next,
+          activeHeistPlan: {
+            target: 'armored',
+            title: 'Geldtransporter — Abfangjagd',
+            subtitle: 'Pflicht-Coup für den Sofortsieg „Chef d. Unterwelt“',
+            baseLootMin: loot,
+            baseLootMax: loot,
+            bribeCost: 900,
+            enemyHp: next.difficulty === 'hard' ? 190 : 155,
+            enemyPower: next.difficulty === 'hard' ? 44 : 34,
+            rewardPoints: 980,
+            wantedGain: 35,
+          },
+        };
+      }
+
+      // 2. Polizei-Straßensperre erwischt?
+      if (
+        next.roadblock?.active &&
+        next.roadblock.x === tx &&
+        next.roadblock.y === ty &&
+        (updatedPlayer.wanted >= 18 || getTotalGoods(updatedPlayer) > 0)
+      ) {
+        sidAudio.siren();
+        return {
+          ...next,
+          activeChase: {
+            reason: 'Polizei-Straßensperre durchbrochen!',
+            durationSec: 9,
+            speedMult: 0.95 + next.escalation * 0.08,
+            shields: getChaseShields(updatedPlayer),
+            pendingCash: 0,
+            pendingPoints: 140,
+          },
+        };
+      }
+
+      // 3. Polizeistreife getroffen bei Fahndung >= 20?
+      if (
+        next.police.active &&
+        next.police.x === tx &&
+        next.police.y === ty &&
+        updatedPlayer.wanted >= 20
+      ) {
+        sidAudio.siren();
+        return {
+          ...next,
+          activeCombat: {
+            enemy: {
+              name: 'Chicago Police Streife',
+              type: 'police',
+              hp: 65 + Math.round(updatedPlayer.wanted * 0.6),
+              maxHp: 65 + Math.round(updatedPlayer.wanted * 0.6),
+              power: 18 + Math.round(updatedPlayer.wanted * 0.25),
+              count: 2,
+              rewardCash: 0,
+              rewardPoints: 180,
+              wantedGain: 20,
+              onWinAction: 'police_escape',
+            },
+            playerCover: false,
+            round: 1,
+            log: ['„HALT! POLIZEI!“ Eine Streife stellt dich!'],
+            finished: false,
+          },
+        };
+      }
+
+      // 4. Gebäude betreten
+      const tile = CHICAGO_GRID[ty][tx];
+      if (tile.locationId) {
+        sidAudio.enterBuilding();
+        next.activeLocation = tile.locationId;
+      }
+
+      return next;
+    });
+  }, []);
 
   // --- Zug beenden ---
   const endTurn = useCallback(() => {
@@ -286,7 +495,6 @@ export default function App() {
         .filter((i) => i >= 0);
       if (aliveIdx.length === 0) return prev;
 
-      // Monatsabrechnung für aktuellen Spieler
       const { state: ledgered, summary } = processMonthlyLedgerForPlayer(
         prev,
         prev.currentPlayerIndex
@@ -310,7 +518,6 @@ export default function App() {
         );
       }
 
-      // Nächsten lebenden Spieler bestimmen
       let nextIdx = (nextState.currentPlayerIndex + 1) % nextState.players.length;
       let wrapped = nextIdx <= nextState.currentPlayerIndex;
       let guard = 0;
@@ -320,24 +527,22 @@ export default function App() {
         guard += 1;
       }
 
-      let nextRound = nextState.round;
-      let nextMonth = nextState.month;
-      let nextYear = nextState.year;
-
       if (wrapped || aliveIdx.length === 1) {
-        nextRound += 1;
-        nextMonth += 1;
+        let nextMonth = nextState.month + 1;
+        let nextYear = nextState.year;
         if (nextMonth > 12) {
           nextMonth = 1;
           nextYear += 1;
         }
         nextState = {
           ...nextState,
-          round: nextRound,
+          round: nextState.round + 1,
           month: nextMonth,
           year: nextYear,
         };
         nextState = advanceWorldEvents(nextState);
+        summary.headline = nextState.worldEffect;
+        summary.escalationLabel = ESCALATION_LABELS[nextState.escalation].label;
       }
 
       nextState = {
@@ -368,35 +573,50 @@ export default function App() {
     });
   }, []);
 
+  // --- Nach TurnSummary optionales interaktives Event für den nächsten Menschen würfeln ---
+  const handleCloseTurnSummary = () => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const cur = prev.players[prev.currentPlayerIndex];
+      const next: GameState = { ...prev, turnSummary: null };
+      if (cur && !cur.isAI && cur.alive && !prev.activeTurfAttack) {
+        const ev = rollRandomEvent(next, cur);
+        if (ev) {
+          return { ...next, activeEvent: ev };
+        }
+      }
+      return next;
+    });
+  };
+
   // --- KI-Zug automatisch ausführen ---
   useEffect(() => {
-    if (!gameState || gameState.phase !== 'PLAYING') return;
-    if (
-      gameState.turnSummary ||
-      gameState.activeLocation ||
-      gameState.activeCombat ||
-      gameState.activeCasino ||
-      gameState.activeCourt
-    ) {
-      return;
-    }
+    if (!gameState || gameState.phase !== 'PLAYING' || hasAnyModal(gameState)) return;
     const cur = gameState.players[gameState.currentPlayerIndex];
     if (!cur || !cur.isAI) return;
 
     const timer = window.setTimeout(() => {
+      let triggeredAttack = false;
       setGameState((prev) => {
         if (!prev) return prev;
-        return executeAITurn(prev, prev.currentPlayerIndex);
+        const after = executeAITurn(prev, prev.currentPlayerIndex);
+        if (after.activeTurfAttack) {
+          triggeredAttack = true;
+          sidAudio.alarm();
+        }
+        return after;
       });
       window.setTimeout(() => {
-        endTurn();
-      }, 320);
-    }, 480);
+        if (!triggeredAttack) {
+          endTurn();
+        }
+      }, 300);
+    }, 450);
 
     return () => window.clearTimeout(timer);
   }, [gameState, endTurn]);
 
-  // --- Tastatursteuerung (C64-Feeling) ---
+  // --- Tastatursteuerung ---
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -414,19 +634,11 @@ export default function App() {
       if (gameState.turnSummary && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         sidAudio.keyClick();
-        setGameState((prev) => (prev ? { ...prev, turnSummary: null } : prev));
+        handleCloseTurnSummary();
         return;
       }
 
-      if (
-        gameState.activeLocation ||
-        gameState.activeCombat ||
-        gameState.activeCasino ||
-        gameState.activeCourt ||
-        diskMode
-      ) {
-        return;
-      }
+      if (hasAnyModal(gameState) || diskMode) return;
 
       const p = gameState.players[gameState.currentPlayerIndex];
       if (!p || p.isAI) return;
@@ -514,13 +726,9 @@ export default function App() {
           combat.finished = true;
           combat.outcome = 'fled';
           combat.log.unshift('Du entkommst im Kugelhagel in eine Seitengasse!');
-          return {
-            ...prev,
-            activeCombat: combat,
-          };
-        } else {
-          combat.log.unshift('Flucht misslungen! Der Gegner deckt dich mit Feuer ein.');
+          return { ...prev, activeCombat: combat };
         }
+        combat.log.unshift('Flucht misslungen! Der Gegner deckt dich mit Feuer ein.');
       } else if (action === 'cover') {
         combat.playerCover = true;
         combat.log.unshift('Du gehst in Deckung (halber Schaden in dieser Runde).');
@@ -536,11 +744,10 @@ export default function App() {
           Math.round(randInt(Math.round(base * 0.75), Math.round(base * 1.25)) * accMult)
         );
         enemy.hp = Math.max(0, enemy.hp - dmg);
-        const tag = accMult >= 1.45 ? ' (KRITISCHER VOLLTREFFER!)' : '';
+        const tag = accMult >= 1.45 ? ' (KRITISCH!)' : '';
         combat.log.unshift(`Du triffst ${enemy.name} für ${dmg} Schaden${tag}!`);
       }
 
-      // Gegner besiegt?
       if (enemy.hp <= 0) {
         sidAudio.fanfare();
         combat.finished = true;
@@ -558,7 +765,6 @@ export default function App() {
         };
       }
 
-      // Gegenangriff
       const rawEnemyDmg = randInt(
         Math.max(4, Math.round(enemy.power * 0.4)),
         Math.max(8, Math.round(enemy.power * 0.85))
@@ -588,9 +794,7 @@ export default function App() {
           p.x = LOCATIONS.hospital.x;
           p.y = LOCATIONS.hospital.y;
           combat.outcome = 'fled';
-          combat.log.unshift(
-            'Du brichst zusammen und erwachst im St. Mercy Hospital (halbes Bargeld weg)!'
-          );
+          combat.log.unshift('Du erwachst im St. Mercy Hospital (halbes Bargeld weg)!');
         }
       }
 
@@ -607,22 +811,48 @@ export default function App() {
       if (!prev || !prev.activeCombat) return prev;
       const { outcome, enemy } = prev.activeCombat;
       let next: GameState = { ...prev, activeCombat: null };
-      const p = { ...next.players[next.currentPlayerIndex] };
+      let p = { ...next.players[next.currentPlayerIndex] };
 
       if (outcome === 'win') {
+        // Bei großen Überfällen mit triggerChaseOnWin -> Chicago Chase Flucht!
+        if (enemy.triggerChaseOnWin) {
+          const tagMap = {
+            bank_heist: 'bank',
+            jeweler_heist: 'jeweler',
+            train_heist: 'train',
+            armored_heist: 'armored',
+          } as const;
+          const tag =
+            enemy.onWinAction && enemy.onWinAction in tagMap
+              ? tagMap[enemy.onWinAction as keyof typeof tagMap]
+              : undefined;
+          p.wanted = Math.min(100, p.wanted + enemy.wantedGain);
+          p.shootoutsWon += 1;
+          next.players = next.players.map((pl, i) =>
+            i === next.currentPlayerIndex ? p : pl
+          );
+          sidAudio.siren();
+          return {
+            ...next,
+            activeChase: {
+              reason: `Flucht nach ${enemy.name}!`,
+              durationSec: tag === 'armored' || tag === 'bank' ? 11 : 9,
+              speedMult: 0.95 + next.escalation * 0.08,
+              shields: getChaseShields(p),
+              pendingCash: enemy.rewardCash,
+              pendingPoints: enemy.rewardPoints,
+              pendingTag: tag,
+            },
+          };
+        }
+
         p.cash += enemy.rewardCash;
         p.points += enemy.rewardPoints;
         p.wanted = Math.min(100, p.wanted + enemy.wantedGain);
         p.shootoutsWon += 1;
         p.crimesCommitted += 1;
 
-        if (enemy.onWinAction === 'armored_heist') {
-          p.robbedArmoredCar = true;
-          next.armoredCar = { x: 0, y: 0, active: false, loot: 0, turnsLeft: 0 };
-        }
-        if (enemy.onWinAction === 'mayor_hit') {
-          p.eliminatedMayor = true;
-        }
+        if (enemy.onWinAction === 'mayor_hit') p.eliminatedMayor = true;
         if (enemy.onWinAction === 'extort_takeover' && enemy.locationId) {
           const def = LOCATIONS[enemy.locationId];
           next.territories = {
@@ -633,7 +863,20 @@ export default function App() {
               income: def.baseProtectionIncome ?? 400,
             },
           };
+          p = advanceContracts(p, { type: 'extort_territory' }).player;
         }
+        if (enemy.rivalPlayerId !== undefined) {
+          next.relations = setRelation(next.relations, p.id, enemy.rivalPlayerId, {
+            status: 'war',
+            truceTurns: 0,
+            tension: 95,
+          });
+        }
+
+        const c1 = advanceContracts(p, { type: 'win_shootout' });
+        const c2 = advanceContracts(c1.player, { type: 'earn_cash', amount: enemy.rewardCash });
+        if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+        p = c2.player;
 
         next.players = next.players.map((pl, i) =>
           i === next.currentPlayerIndex ? p : pl
@@ -660,7 +903,8 @@ export default function App() {
       if (outcome === 'arrested') {
         const rank = getRank(p.points);
         const sent = enemy.onWinAction === 'bank_heist' ? 4 : 2;
-        const bail = Math.max(400, sent * 420 + rank.level * 150);
+        const hasLawyer = hasSpecialist(p, 'lawyer');
+        const bail = Math.max(280, Math.round((sent * 420 + rank.level * 150) * (hasLawyer ? 0.7 : 1)));
         return {
           ...next,
           activeCourt: {
@@ -670,12 +914,109 @@ export default function App() {
             lawyerCost: Math.round(bail * 0.55),
             bribeCost: Math.round(bail * 0.7),
             baseSentence: sent,
+            hasConsigliere: hasLawyer,
             resolved: false,
           },
         };
       }
 
+      // Bei Niederlage/Flucht im Turf-Defend verliert Spieler das Gebiet
+      if (enemy.onWinAction === 'turf_defend' && enemy.locationId && enemy.rivalPlayerId !== undefined) {
+        const def = LOCATIONS[enemy.locationId];
+        next.territories = {
+          ...next.territories,
+          [enemy.locationId]: {
+            ownerId: enemy.rivalPlayerId,
+            type: 'protection',
+            income: def.baseProtectionIncome ?? 350,
+          },
+        };
+        return addLog(next, `Revier ${def.shortName} ging an den Rivalen verloren!`, 'bad');
+      }
+
       return addLog(next, `${p.name} bricht das Gefecht ab.`, 'warn');
+    });
+  };
+
+  // --- Revier-Angriff (KI-Bandenkrieg) entscheiden ---
+  const handleTurfAttackDecision = (choice: 'fight' | 'gang' | 'surrender') => {
+    setGameState((prev) => {
+      if (!prev || !prev.activeTurfAttack) return prev;
+      const atk = prev.activeTurfAttack;
+      const terr = prev.territories[atk.locationId];
+      const defenderIdx = prev.players.findIndex((p) => p.id === terr?.ownerId);
+      if (defenderIdx < 0) return { ...prev, activeTurfAttack: null };
+
+      const defender = prev.players[defenderIdx];
+      const loc = LOCATIONS[atk.locationId];
+
+      if (choice === 'fight') {
+        return {
+          ...prev,
+          currentPlayerIndex: defenderIdx,
+          activeTurfAttack: null,
+          activeCombat: {
+            enemy: {
+              name: `${atk.attackerName}s Bande`,
+              type: 'rival',
+              hp: atk.enemyHp,
+              maxHp: atk.enemyHp,
+              power: atk.enemyPower,
+              count: 3,
+              rivalPlayerId: atk.attackerId,
+              rewardCash: 450,
+              rewardPoints: 260,
+              wantedGain: 10,
+              locationId: atk.locationId,
+              onWinAction: 'turf_defend',
+            },
+            playerCover: false,
+            round: 1,
+            log: [`Verteidige ${loc.name} gegen ${atk.attackerName}!`],
+            finished: false,
+          },
+        };
+      }
+
+      if (choice === 'gang') {
+        const power = getCombatPower(defender);
+        const chance = Math.min(0.85, Math.max(0.2, 0.45 + (power - atk.enemyPower) * 0.014));
+        if (Math.random() < chance) {
+          sidAudio.fanfare();
+          const updatedDef = { ...defender, points: defender.points + 160 };
+          let next: GameState = {
+            ...prev,
+            activeTurfAttack: null,
+            players: prev.players.map((pl, i) => (i === defenderIdx ? updatedDef : pl)),
+          };
+          next = addLog(
+            next,
+            `Deine Bande schlägt ${atk.attackerName} bei ${loc.shortName} zurück! (+160 Pkt.)`,
+            'good'
+          );
+          return next;
+        }
+      }
+
+      // Verloren oder aufgegeben
+      sidAudio.lossJingle();
+      const next: GameState = {
+        ...prev,
+        activeTurfAttack: null,
+        territories: {
+          ...prev.territories,
+          [atk.locationId]: {
+            ownerId: atk.attackerId,
+            type: 'protection',
+            income: loc.baseProtectionIncome ?? 350,
+          },
+        },
+      };
+      return addLog(
+        next,
+        `${atk.attackerName} übernimmt das Schutzgeld bei ${loc.shortName}!`,
+        'bad'
+      );
     });
   };
 
@@ -690,14 +1031,15 @@ export default function App() {
         p.cash -= c.bailCost;
         p.wanted = Math.max(0, p.wanted - 25);
         c.resolved = true;
-        c.resultText = `Kaution von ${formatMoney(c.bailCost)} bezahlt. Du verlässt das Gericht als freier Mann!`;
+        c.resultText = `Kaution von ${formatMoney(c.bailCost)} bezahlt. Sofort frei!`;
       } else if (choice === 'lawyer') {
         p.cash -= c.lawyerCost;
-        if (Math.random() < 0.65) {
+        const winChance = c.hasConsigliere ? 0.85 : 0.65;
+        if (Math.random() < winChance) {
           sidAudio.fanfare();
           p.wanted = Math.max(0, p.wanted - 20);
           c.resolved = true;
-          c.resultText = 'FREISPRUCH! Dein Star-Anwalt zerlegt die Beweise der Polizei.';
+          c.resultText = 'FREISPRUCH! Dein Anwalt zerlegt die Beweise der Polizei.';
         } else {
           sidAudio.jailDoor();
           p.jailTurns = Math.max(1, c.baseSentence - 1);
@@ -705,7 +1047,7 @@ export default function App() {
           p.x = LOCATIONS.police.x;
           p.y = LOCATIONS.police.y;
           c.resolved = true;
-          c.resultText = `Strafmilderung: Trotz Anwalt ${p.jailTurns} Monat(e) Gefängnis.`;
+          c.resultText = `Strafmilderung: ${p.jailTurns} Monat(e) Gefängnis.`;
         }
       } else if (choice === 'bribe') {
         p.cash -= c.bribeCost;
@@ -714,7 +1056,7 @@ export default function App() {
           p.wanted = Math.max(0, p.wanted - 35);
           p.points += 80;
           c.resolved = true;
-          c.resultText = 'Der Richter zwinkert: „Verfahren eingestellt!“ (-35% Fahndung, +80 Pkt.)';
+          c.resultText = 'Richter zwinkert: „Verfahren eingestellt!“ (-35% Fahndung, +80 Pkt.)';
         } else {
           sidAudio.jailDoor();
           p.jailTurns = c.baseSentence + 2;
@@ -722,7 +1064,7 @@ export default function App() {
           p.x = LOCATIONS.police.x;
           p.y = LOCATIONS.police.y;
           c.resolved = true;
-          c.resultText = `AUFGEFLOGEN! Wegen Bestechung ${p.jailTurns} Monate Haft!`;
+          c.resultText = `AUFGEFLOGEN! ${p.jailTurns} Monate Haft!`;
         }
       } else {
         p.jailTurns = c.baseSentence;
@@ -744,6 +1086,101 @@ export default function App() {
     });
   };
 
+  // --- Diplomatie-Aktionen im BOSSES-Tab ---
+  const handleDiplomacy = (rivalId: number, action: 'truce' | 'sabotage' | 'duel') => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const p = { ...prev.players[prev.currentPlayerIndex] };
+      const rivalIdx = prev.players.findIndex((x) => x.id === rivalId);
+      if (rivalIdx < 0 || p.isAI) return prev;
+      const rival = { ...prev.players[rivalIdx] };
+
+      if (action === 'truce') {
+        const cost = 450;
+        if (p.cash < cost) {
+          sidAudio.error();
+          return addLog(prev, `Nicht genug Cash für Waffenstillstand (${formatMoney(cost)}).`, 'warn');
+        }
+        sidAudio.cash();
+        p.cash -= cost;
+        const next: GameState = {
+          ...prev,
+          players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
+          relations: setRelation(prev.relations, p.id, rival.id, {
+            status: 'truce',
+            truceTurns: 4,
+            tension: 0,
+          }),
+        };
+        return addLog(next, `Waffenstillstand mit ${rival.name} für 4 Runden ($450)!`, 'good');
+      }
+
+      if (action === 'sabotage') {
+        const cost = 500;
+        if (p.cash < cost) {
+          sidAudio.error();
+          return addLog(prev, `Nicht genug Cash für Sabotage (${formatMoney(cost)}).`, 'warn');
+        }
+        p.cash -= cost;
+        p.wanted = Math.min(100, p.wanted + 8);
+        if (Math.random() < 0.72) {
+          sidAudio.explosion();
+          rival.cash = Math.max(0, rival.cash - randInt(350, 800));
+          rival.points = Math.max(0, rival.points - 120);
+          p.points += 95;
+          const next: GameState = {
+            ...prev,
+            players: prev.players.map((pl, i) =>
+              i === prev.currentPlayerIndex ? p : i === rivalIdx ? rival : pl
+            ),
+            relations: setRelation(prev.relations, p.id, rival.id, {
+              status: 'war',
+              truceTurns: 0,
+              tension: 100,
+            }),
+          };
+          return addLog(next, `Sabotage gegen ${rival.name} geglückt! Lager in Flammen (+95 Pkt.).`, 'good');
+        }
+        sidAudio.error();
+        const next: GameState = {
+          ...prev,
+          players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
+          relations: setRelation(prev.relations, p.id, rival.id, {
+            status: 'war',
+            truceTurns: 0,
+            tension: 95,
+          }),
+        };
+        return addLog(next, `Sabotage gegen ${rival.name} aufgeflogen! Blutfehde!`, 'bad');
+      }
+
+      // Direktes Duell
+      sidAudio.siren();
+      return {
+        ...prev,
+        activeCombat: {
+          enemy: {
+            name: `${rival.name} & Crew`,
+            type: 'rival',
+            hp: 70 + Math.min(100, rival.gangPower + getRank(rival.points).level * 10),
+            maxHp: 70 + Math.min(100, rival.gangPower + getRank(rival.points).level * 10),
+            power: 18 + Math.min(42, Math.round(rival.gangPower * 0.55)),
+            count: 3,
+            rivalPlayerId: rival.id,
+            rewardCash: Math.min(1800, Math.max(350, Math.round(rival.cash * 0.35))),
+            rewardPoints: 340,
+            wantedGain: 16,
+            onWinAction: 'rival_duel',
+          },
+          playerCover: false,
+          round: 1,
+          log: [`Bandenduell gegen ${rival.name}!`],
+          finished: false,
+        },
+      };
+    });
+  };
+
   // --- Gefängnisausbruch ---
   const handleJailBreak = () => {
     setGameState((prev) => {
@@ -760,16 +1197,15 @@ export default function App() {
           ...prev,
           players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
         };
-        return addLog(next, `${p.name} gelingt der spektakuläre Ausbruch! (+150 Pkt.)`, 'good');
-      } else {
-        sidAudio.jailDoor();
-        p.jailTurns += 1;
-        const next = {
-          ...prev,
-          players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
-        };
-        return addLog(next, `Ausbruch gescheitert! +1 Monat Einzelhaft für ${p.name}.`, 'bad');
+        return addLog(next, `${p.name} gelingt der Ausbruch! (+150 Pkt.)`, 'good');
       }
+      sidAudio.jailDoor();
+      p.jailTurns += 1;
+      const next = {
+        ...prev,
+        players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
+      };
+      return addLog(next, `Ausbruch gescheitert! +1 Monat Einzelhaft.`, 'bad');
     });
   };
 
@@ -780,6 +1216,14 @@ export default function App() {
   const nextRank = activePlayer ? getNextRank(activePlayer.points) : null;
   const activeCar = activePlayer ? getCar(activePlayer.carId) : null;
   const activeWeapon = activePlayer ? getWeapon(activePlayer.weaponId) : null;
+  const escInfo = gameState ? ESCALATION_LABELS[gameState.escalation] : ESCALATION_LABELS[1];
+
+  const turfDefender =
+    gameState?.activeTurfAttack
+      ? gameState.players.find(
+          (pl) => pl.id === gameState.territories[gameState.activeTurfAttack!.locationId]?.ownerId
+        ) ?? activePlayer
+      : null;
 
   return (
     <div className="min-h-screen bg-[#0A0A0A] text-zinc-100 flex flex-col">
@@ -860,7 +1304,7 @@ export default function App() {
           {crtOn && (
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed sm:absolute inset-0 z-30 crt-scanlines crt-vignette opacity-45"
+              className="pointer-events-none fixed sm:absolute inset-0 z-30 crt-scanlines crt-vignette opacity-40"
             />
           )}
 
@@ -877,14 +1321,10 @@ export default function App() {
               hasSaves={saveSlots.some(Boolean)}
             />
           ) : gameState.phase === 'GAME_OVER' ? (
-            <GameOverScreen
-              state={gameState}
-              onRestart={() => setGameState(null)}
-            />
+            <GameOverScreen state={gameState} onRestart={() => setGameState(null)} />
           ) : (
-            /* === AKTIVES SPIEL === */
             <div className="bg-black border-2 border-[#2E2C9B] p-2 sm:p-3 flex flex-col gap-3 flex-1">
-              {/* Kompakte HUD-Leiste */}
+              {/* HUD-Leiste */}
               {activePlayer && activeRank && (
                 <div className="bg-[#121226] border border-[#706DEB] px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-term text-xs">
                   <div className="flex items-center gap-2 min-w-0">
@@ -900,16 +1340,19 @@ export default function App() {
                       <span className="text-[#EDF171]">(CPU zieht...)</span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
                     <span>
-                      Datum: <strong className="text-[#EDF171]">{formatDate(gameState.year, gameState.month)}</strong>
-                      {gameState.endYear ? ` / ${gameState.endYear}` : ''}
+                      <strong className="text-[#EDF171]">{formatDate(gameState.year, gameState.month)}</strong>
+                      {gameState.endYear ? `/${gameState.endYear}` : ''}
+                    </span>
+                    <span>
+                      Lage: <strong style={{ color: escInfo.color }}>{escInfo.label}</strong>
                     </span>
                     <span>
                       Bar: <strong className="text-[#A9FF9F]">{formatMoney(activePlayer.cash)}</strong>
                     </span>
                     <span>
-                      Punkte: <strong className="text-[#EDF171]">{activePlayer.points.toLocaleString('de-DE')}</strong>
+                      Pkt: <strong className="text-[#EDF171]">{activePlayer.points.toLocaleString('de-DE')}</strong>
                     </span>
                     <span>
                       Züge: <strong className="text-white">{activePlayer.movesLeft} BP</strong>
@@ -918,9 +1361,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* Hauptbereich: Links Chicago-Karte, Rechts C64-Terminal */}
+              {/* Hauptbereich */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start flex-1">
-                {/* Karte */}
                 <div className="xl:col-span-8 flex flex-col gap-2">
                   <ChicagoMapCanvas
                     state={gameState}
@@ -928,23 +1370,21 @@ export default function App() {
                     onInspectLocation={setHoveredLoc}
                   />
 
-                  {/* Infozeile unter der Karte */}
+                  {/* Infozeile + aktiver Welteffekt */}
                   <div className="bg-[#121226] border border-[#4A4A4A] px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-term text-xs">
                     <div className="text-[#75CEC8] truncate">
                       {hoveredLoc
                         ? `${LOCATIONS[hoveredLoc].name} — ${LOCATIONS[hoveredLoc].subtitle}`
                         : currentTileLoc
                         ? `Standort: ${LOCATIONS[currentTileLoc].name}`
-                        : 'Klicke auf ein gelb umrandetes Feld oder nutze Pfeiltasten / WASD.'}
+                        : 'Klicke ein gelbes Feld oder steuere mit Pfeiltasten / WASD.'}
                     </div>
-                    <div className="text-[#B2B2B2] shrink-0">
-                      Whisky Hafen {formatMoney(gameState.market.harborBuy)} → Kneipe{' '}
-                      {formatMoney(gameState.market.pubSell)} / Casino{' '}
-                      {formatMoney(gameState.market.casinoSell)}
+                    <div className="text-[#EDF171] font-semibold shrink-0">
+                      {gameState.worldEffect.effectBadge}
                     </div>
                   </div>
 
-                  {/* Mobile Touch D-Pad + Direktaktionen */}
+                  {/* Mobile Touch D-Pad */}
                   {activePlayer && !activePlayer.isAI && (
                     <div className="flex flex-wrap items-center justify-between gap-2 xl:hidden">
                       <div className="flex items-center gap-1">
@@ -1011,14 +1451,14 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Rechtes C64-Terminal */}
+                {/* Rechtes C64-Terminal (4 Tabs) */}
                 <aside className="xl:col-span-4 bg-[#10101E] border-2 border-[#706DEB] flex flex-col font-term">
-                  {/* Tabs */}
-                  <div className="grid grid-cols-3 border-b border-[#706DEB] text-xs font-bold">
+                  <div className="grid grid-cols-4 border-b border-[#706DEB] text-[11px] font-bold">
                     {[
                       { id: 'status', label: 'STATUS' },
-                      { id: 'log', label: 'CHRONIK' },
+                      { id: 'jobs', label: 'JOBS' },
                       { id: 'ranks', label: 'BOSSES' },
+                      { id: 'log', label: 'LOG' },
                     ].map((t) => (
                       <button
                         key={t.id}
@@ -1038,9 +1478,9 @@ export default function App() {
                     ))}
                   </div>
 
+                  {/* TAB: STATUS */}
                   {activePlayer && activeRank && sideTab === 'status' && (
                     <div className="p-3.5 flex flex-col gap-3 text-xs">
-                      {/* Primäre Aktionen */}
                       {!activePlayer.isAI && (
                         <div className="flex flex-col gap-2">
                           {activePlayer.jailTurns > 0 ? (
@@ -1084,7 +1524,6 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* Lebensenergie & Fahndung */}
                       <div className="grid grid-cols-2 gap-2">
                         <div className="bg-black border border-[#4A4A4A] p-2">
                           <div className="flex justify-between mb-1">
@@ -1116,14 +1555,13 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Finanzen */}
                       <div className="bg-black border border-[#4A4A4A] p-2.5 flex flex-col gap-1">
                         <div className="text-[#75CEC8] font-bold mb-0.5">FINANZEN</div>
                         <StatLine label="Bargeld" value={formatMoney(activePlayer.cash)} color="text-[#A9FF9F]" />
                         {activePlayer.fakeCash > 0 && (
-                          <StatLine label="Falschgeld (Blüten)" value={formatMoney(activePlayer.fakeCash)} color="text-[#C46C71]" />
+                          <StatLine label="Blüten" value={formatMoney(activePlayer.fakeCash)} color="text-[#C46C71]" />
                         )}
-                        <StatLine label="Bankkonto (+2,5%)" value={formatMoney(activePlayer.bankBalance)} />
+                        <StatLine label="Bank (+2,5%)" value={formatMoney(activePlayer.bankBalance)} />
                         <StatLine label="Kredit-Anlage (+8%)" value={formatMoney(activePlayer.loanInvestment)} color="text-[#EDF171]" />
                         {activePlayer.loanAmount > 0 && (
                           <StatLine
@@ -1134,37 +1572,40 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Ausrüstung & Bande */}
                       <div className="bg-black border border-[#4A4A4A] p-2.5 flex flex-col gap-1">
-                        <div className="text-[#75CEC8] font-bold mb-0.5">AUSRÜSTUNG &amp; BANDE</div>
+                        <div className="text-[#75CEC8] font-bold mb-0.5">CREW &amp; FRACHT</div>
                         <StatLine label="Waffe" value={activeWeapon?.name ?? 'Fäuste'} />
                         <StatLine
-                          label="Fahrzeug"
+                          label="Wagen"
                           value={activeCar ? `${activeCar.name} (${activePlayer.carCondition}%)` : 'Zu Fuß'}
                         />
                         <StatLine
-                          label="Bande"
-                          value={`${activePlayer.gangCount} Mann (${formatMoney(activePlayer.gangWages)}/M)`}
-                        />
-                        <StatLine
-                          label="Kampfkraft"
-                          value={`${getCombatPower(activePlayer)} ATK${activePlayer.dynamite > 0 ? ` · ${activePlayer.dynamite} Dyn.` : ''}`}
+                          label="Bande / ATK"
+                          value={`${activePlayer.gangCount} Mann · ${getCombatPower(activePlayer)} ATK`}
                           color="text-[#EDF171]"
                         />
                         <StatLine
-                          label="Whisky-Fässer"
-                          value={`${activePlayer.booze} / ${getMaxCargo(activePlayer)}`}
+                          label="Spezialisten"
+                          value={
+                            activePlayer.specialists.length > 0
+                              ? activePlayer.specialists
+                                  .map((id) => SPECIALISTS.find((s) => s.id === id)?.name ?? id)
+                                  .join(', ')
+                              : 'Keine (Blauer Engel)'
+                          }
+                          color={activePlayer.specialists.length > 0 ? 'text-[#75CEC8]' : 'text-[#7B7B7B]'}
+                        />
+                        <StatLine
+                          label="Schmuggel-Fracht"
+                          value={`${getTotalGoods(activePlayer)} / ${getMaxCargo(activePlayer)}`}
                         />
                       </div>
 
-                      {/* Karriere-Fortschritt */}
                       <div className="bg-black border border-[#4A4A4A] p-2.5 flex flex-col gap-1">
                         <div className="flex justify-between">
                           <span className="text-[#75CEC8] font-bold">SIEG-CHECKLISTE</span>
                           {nextRank && (
-                            <span className="text-[#7B7B7B]">
-                              Nächster: {nextRank.minPoints}
-                            </span>
+                            <span className="text-[#7B7B7B]">Nächster: {nextRank.minPoints}</span>
                           )}
                         </div>
                         <div className={activeRank.level >= 9 ? 'text-[#A9FF9F]' : 'text-[#B2B2B2]'}>
@@ -1178,7 +1619,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Letzte Meldung */}
                       {gameState.logs[0] && (
                         <div className="bg-[#191930] border border-[#2E2C9B] p-2 text-[11px] text-[#EDF171]">
                           <span className="text-[#75CEC8]">{gameState.logs[0].date}: </span>
@@ -1188,6 +1628,178 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* TAB: JOBS (Kontrakte + Schwarzmarkt-Ticker) */}
+                  {activePlayer && sideTab === 'jobs' && (
+                    <div className="p-3.5 flex flex-col gap-3 text-xs">
+                      <div>
+                        <div className="flex justify-between items-center mb-1.5">
+                          <span className="text-[#EDF171] font-bold">AKTIVE AUFTRÄGE</span>
+                          <span className="text-[#7B7B7B]">
+                            Erledigt: {activePlayer.contractsCompleted}
+                          </span>
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          {activePlayer.contracts.map((c) => {
+                            const pct = Math.min(100, Math.round((c.progress / c.target) * 100));
+                            return (
+                              <div key={c.id} className="bg-black border border-[#706DEB] p-2.5">
+                                <div className="flex justify-between gap-2">
+                                  <strong className="text-white">{c.title}</strong>
+                                  <span className="text-[#75CEC8] shrink-0">{c.roundsLeft} Rnd.</span>
+                                </div>
+                                <div className="h-2 bg-[#2B2B2B] my-1.5">
+                                  <div className="h-full bg-[#EDF171]" style={{ width: `${pct}%` }} />
+                                </div>
+                                <div className="flex justify-between text-[11px]">
+                                  <span className="text-[#B2B2B2]">
+                                    Stand: {c.progress}/{c.target}
+                                  </span>
+                                  <span className="text-[#A9FF9F]">
+                                    +{formatMoney(c.rewardCash)} · +{c.rewardPoints} Pkt.
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-[#2E2C9B] pt-3">
+                        <div className="text-[#75CEC8] font-bold mb-1.5">
+                          SCHWARZMARKT-TICKER ({gameState.worldEffect.effectBadge})
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {GOOD_IDS.map((id) => {
+                            const def = GOODS[id];
+                            const q = gameState.market.goods[id];
+                            const owned = activePlayer.goods?.[id] ?? 0;
+                            return (
+                              <div
+                                key={id}
+                                className="bg-black border border-[#4A4A4A] px-2.5 py-2 flex items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <div className="font-bold text-white">
+                                    {def.shortName}{' '}
+                                    {owned > 0 && (
+                                      <span className="text-[#EDF171]">[{owned}]</span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] text-[#B2B2B2]">
+                                    {def.buyAt.map((l) => LOCATIONS[l].shortName).join('/')} →{' '}
+                                    {def.sellAt.map((l) => LOCATIONS[l].shortName).join('/')}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="text-[#A9FF9F]">
+                                    {formatMoney(q.buy)} → {formatMoney(q.sell)}
+                                  </div>
+                                  <div className="text-[10px] text-[#EDF171]">
+                                    {q.trend === 'boom'
+                                      ? 'BOOM ↑↑'
+                                      : q.trend === 'low'
+                                      ? 'TIEF ↓↓'
+                                      : q.trend === 'up'
+                                      ? 'STEIGEND ↑'
+                                      : q.trend === 'down'
+                                      ? 'FALLEND ↓'
+                                      : 'STABIL —'}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: BOSSES (mit Diplomatie & Bandenkrieg!) */}
+                  {activePlayer && sideTab === 'ranks' && (
+                    <div className="p-3 flex flex-col gap-2 text-xs">
+                      {[...gameState.players]
+                        .sort((a, b) => b.points - a.points)
+                        .map((p, idx) => {
+                          const terrCount = Object.values(gameState.territories).filter(
+                            (t) => t?.ownerId === p.id
+                          ).length;
+                          const isSelf = p.id === activePlayer.id;
+                          const rel = !isSelf
+                            ? getRelation(gameState.relations, activePlayer.id, p.id)
+                            : null;
+                          const relLabel =
+                            rel?.status === 'war'
+                              ? 'BLUTFEHDE'
+                              : rel?.status === 'truce'
+                              ? `FRIEDE (${rel.truceTurns}R)`
+                              : rel?.status === 'tense'
+                              ? 'GESPANNT'
+                              : 'NEUTRAL';
+                          return (
+                            <div
+                              key={p.id}
+                              className="bg-black border border-[#4A4A4A] p-2.5 flex flex-col gap-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-bold truncate" style={{ color: p.color }}>
+                                    {idx + 1}. {p.name} {p.isAI ? '(CPU)' : ''}
+                                  </div>
+                                  <div className="text-[11px] text-[#B2B2B2]">
+                                    {getRank(p.points).title} · Gebiete: {terrCount} · Bande: {p.gangCount}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="text-[#EDF171] font-bold">{p.points} Pkt.</div>
+                                  {rel && (
+                                    <div
+                                      className={`text-[10px] font-bold ${
+                                        rel.status === 'war'
+                                          ? 'text-[#C46C71]'
+                                          : rel.status === 'truce'
+                                          ? 'text-[#A9FF9F]'
+                                          : 'text-[#75CEC8]'
+                                      }`}
+                                    >
+                                      {relLabel}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {!isSelf && !activePlayer.isAI && p.alive && (
+                                <div className="grid grid-cols-3 gap-1 pt-1 border-t border-[#252535]">
+                                  <button
+                                    type="button"
+                                    disabled={rel?.status === 'truce'}
+                                    onClick={() => handleDiplomacy(p.id, 'truce')}
+                                    className="min-h-[34px] text-[10px] font-bold bg-[#193A18] hover:bg-[#56AC4D] hover:text-black text-[#A9FF9F] border border-[#56AC4D] disabled:opacity-40 cursor-pointer"
+                                  >
+                                    FRIEDE $450
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDiplomacy(p.id, 'sabotage')}
+                                    className="min-h-[34px] text-[10px] font-bold bg-[#362010] hover:bg-[#EDF171] hover:text-black text-[#EDF171] border border-[#8E5029] cursor-pointer"
+                                  >
+                                    SABOT. $500
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDiplomacy(p.id, 'duel')}
+                                    className="min-h-[34px] text-[10px] font-bold bg-[#3D171A] hover:bg-[#C46C71] hover:text-black text-[#C46C71] border border-[#C46C71] cursor-pointer"
+                                  >
+                                    DUELL!
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+
+                  {/* TAB: LOG */}
                   {sideTab === 'log' && (
                     <div className="p-3 max-h-[460px] overflow-y-auto flex flex-col gap-2 text-xs">
                       {gameState.logs.map((entry) => (
@@ -1215,41 +1827,6 @@ export default function App() {
                       ))}
                     </div>
                   )}
-
-                  {sideTab === 'ranks' && (
-                    <div className="p-3 flex flex-col gap-2 text-xs">
-                      {[...gameState.players]
-                        .sort((a, b) => b.points - a.points)
-                        .map((p, idx) => {
-                          const terrCount = Object.values(gameState.territories).filter(
-                            (t) => t?.ownerId === p.id
-                          ).length;
-                          return (
-                            <div
-                              key={p.id}
-                              className="bg-black border border-[#4A4A4A] p-2.5 flex items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-bold truncate" style={{ color: p.color }}>
-                                  {idx + 1}. {p.name} {p.isAI ? '(CPU)' : ''}
-                                </div>
-                                <div className="text-[11px] text-[#B2B2B2]">
-                                  {getRank(p.points).title} · Gebiete: {terrCount} · Bande: {p.gangCount}
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div className="text-[#EDF171] font-bold">
-                                  {p.points} Pkt.
-                                </div>
-                                <div className="text-[11px] text-[#A9FF9F]">
-                                  {formatMoney(p.cash)}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
                 </aside>
               </div>
             </div>
@@ -1257,22 +1834,206 @@ export default function App() {
         </div>
       </main>
 
-      {/* Modals */}
+      {/* === MODALS === */}
       {gameState && gameState.activeLocation && (
         <LocationModal
           state={gameState}
           locationId={gameState.activeLocation}
-          onClose={() =>
-            setGameState((p) => (p ? { ...p, activeLocation: null } : p))
-          }
+          onClose={() => setGameState((p) => (p ? { ...p, activeLocation: null } : p))}
           onUpdatePlayer={handleUpdatePlayer}
           onStartCombat={startCombat}
+          onStartHeistPlan={startHeistPlan}
           onOpenCasino={() =>
-            setGameState((p) =>
-              p ? { ...p, activeLocation: null, activeCasino: true } : p
-            )
+            setGameState((p) => (p ? { ...p, activeLocation: null, activeCasino: true } : p))
           }
           onTriggerArrest={triggerArrest}
+        />
+      )}
+
+      {gameState && gameState.activeHeistPlan && activePlayer && (
+        <HeistPlannerModal
+          plan={gameState.activeHeistPlan}
+          player={activePlayer}
+          bribeDiscount={Boolean(gameState.worldEffect?.bribeDiscount)}
+          onSelect={handleSelectHeistApproach}
+          onCancel={() =>
+            setGameState((p) => (p ? { ...p, activeHeistPlan: null } : p))
+          }
+        />
+      )}
+
+      {gameState && gameState.activeSafeCrack && activePlayer && (
+        <SafeCrackModal
+          safe={gameState.activeSafeCrack}
+          hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
+          onSuccess={() => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeSafeCrack) return prev;
+              const s = prev.activeSafeCrack;
+              let p = { ...prev.players[prev.currentPlayerIndex] };
+              p.cash += s.lootCash;
+              p.points += s.rewardPoints;
+              p.wanted = Math.min(100, p.wanted + s.wantedGain);
+              p.crimesCommitted += 1;
+              const c1 = advanceContracts(p, { type: 'earn_cash', amount: s.lootCash });
+              const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
+              if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+              p = c2.player;
+
+              let next: GameState = {
+                ...prev,
+                activeSafeCrack: null,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              next = addLog(
+                next,
+                `TRESOR GEKNACKT (${s.title}): ${p.name} erbeutet lautlos ${formatMoney(s.lootCash)} (+${s.rewardPoints} Pkt.)!`,
+                'good'
+              );
+              const victory = checkVictory(next);
+              if (victory) {
+                return {
+                  ...next,
+                  phase: 'GAME_OVER',
+                  winnerId: victory.winnerId,
+                  winReason: victory.reason,
+                };
+              }
+              return next;
+            });
+          }}
+          onAlarm={() => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeSafeCrack) return prev;
+              const fb = prev.activeSafeCrack.fallbackEnemy;
+              return {
+                ...prev,
+                activeSafeCrack: null,
+                activeCombat: {
+                  enemy: fb,
+                  playerCover: false,
+                  round: 1,
+                  log: ['ALARM! Der Tresor bleibt verriegelt — kämpfe dich frei!'],
+                  finished: false,
+                },
+              };
+            });
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeHotwire && activePlayer && (
+        <HotwireModal
+          hotwire={gameState.activeHotwire}
+          onSuccess={() => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeHotwire) return prev;
+              const hw = prev.activeHotwire;
+              const p = prev.players[prev.currentPlayerIndex];
+              if (hw.approach === 'bribe') {
+                // Mit Bestechung direkt sicher ohne Chase!
+                const updated: Player = {
+                  ...p,
+                  carId: hw.carId,
+                  carCondition: randInt(72, 95),
+                  points: p.points + 120,
+                  wanted: Math.min(100, p.wanted + 8),
+                  crimesCommitted: p.crimesCommitted + 1,
+                };
+                const next: GameState = {
+                  ...prev,
+                  activeHotwire: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? updated : pl
+                  ),
+                };
+                return addLog(next, `${p.name} klaut lautlos einen ${hw.carName}!`, 'good');
+              }
+              // Sonst kurze Verfolgungsjagd!
+              sidAudio.siren();
+              return {
+                ...prev,
+                activeHotwire: null,
+                activeChase: {
+                  reason: `Flucht im geklauten ${hw.carName}!`,
+                  durationSec: 8,
+                  speedMult: 0.92,
+                  shields: getChaseShields(p),
+                  pendingCash: 0,
+                  pendingPoints: 145,
+                  pendingTag: 'car_theft',
+                  stolenCarId: hw.carId,
+                },
+              };
+            });
+          }}
+          onFail={() => {
+            setGameState((prev) => (prev ? { ...prev, activeHotwire: null } : prev));
+            triggerArrest("Autodiebstahl bei Mike's Autohaus", 2);
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeChase && activePlayer && (
+        <ChaseModal
+          chase={gameState.activeChase}
+          playerColor={activePlayer.color}
+          hasDriver={hasSpecialist(activePlayer, 'driver')}
+          onEscape={() => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeChase) return prev;
+              const ch = prev.activeChase;
+              let p = { ...prev.players[prev.currentPlayerIndex] };
+              p.cash += ch.pendingCash;
+              p.points += ch.pendingPoints;
+              p.crimesCommitted += 1;
+              if (ch.pendingTag === 'armored') {
+                p.robbedArmoredCar = true;
+              }
+              if (ch.pendingTag === 'car_theft' && ch.stolenCarId) {
+                p.carId = ch.stolenCarId;
+                p.carCondition = randInt(65, 90);
+              }
+              const c1 = advanceContracts(p, { type: 'win_shootout' });
+              const c2 = advanceContracts(c1.player, { type: 'earn_cash', amount: ch.pendingCash });
+              if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+              p = c2.player;
+
+              let next: GameState = {
+                ...prev,
+                activeChase: null,
+                armoredCar:
+                  ch.pendingTag === 'armored'
+                    ? { x: 0, y: 0, active: false, loot: 0, turnsLeft: 0 }
+                    : prev.armoredCar,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              next = addLog(
+                next,
+                `ENTKOMMEN! ${p.name} hängt die Polizei ab (${ch.pendingCash > 0 ? `+${formatMoney(ch.pendingCash)}, ` : ''}+${ch.pendingPoints} Pkt.)!`,
+                'good'
+              );
+              const victory = checkVictory(next);
+              if (victory) {
+                return {
+                  ...next,
+                  phase: 'GAME_OVER',
+                  winnerId: victory.winnerId,
+                  winReason: victory.reason,
+                };
+              }
+              return next;
+            });
+          }}
+          onCaught={() => {
+            const reason = gameState.activeChase?.reason ?? 'Verfolgungsjagd';
+            setGameState((prev) => (prev ? { ...prev, activeChase: null } : prev));
+            triggerArrest(reason, 3);
+          }}
         />
       )}
 
@@ -1288,6 +2049,7 @@ export default function App() {
       {gameState && gameState.activeCasino && activePlayer && (
         <CasinoModal
           player={activePlayer}
+          casinoBonus={Boolean(gameState.worldEffect?.casinoBonus)}
           onCashDelta={(delta, logText, tone) =>
             handleUpdatePlayer(
               (p) => ({
@@ -1299,9 +2061,7 @@ export default function App() {
               tone
             )
           }
-          onClose={() =>
-            setGameState((p) => (p ? { ...p, activeCasino: false } : p))
-          }
+          onClose={() => setGameState((p) => (p ? { ...p, activeCasino: false } : p))}
         />
       )}
 
@@ -1310,18 +2070,33 @@ export default function App() {
           player={activePlayer}
           court={gameState.activeCourt}
           onDecision={handleCourtDecision}
-          onClose={() =>
-            setGameState((p) => (p ? { ...p, activeCourt: null } : p))
+          onClose={() => setGameState((p) => (p ? { ...p, activeCourt: null } : p))}
+        />
+      )}
+
+      {gameState && gameState.activeEvent && activePlayer && (
+        <EventModal
+          event={gameState.activeEvent}
+          player={activePlayer}
+          onChoose={(choiceId) =>
+            setGameState((prev) => (prev ? resolveRandomEventChoice(prev, choiceId) : prev))
           }
+          onClose={() => setGameState((p) => (p ? { ...p, activeEvent: null } : p))}
+        />
+      )}
+
+      {gameState && gameState.activeTurfAttack && turfDefender && (
+        <TurfAttackModal
+          attack={gameState.activeTurfAttack}
+          defender={turfDefender}
+          onDecision={handleTurfAttackDecision}
         />
       )}
 
       {gameState && gameState.turnSummary && (
         <TurnSummaryOverlay
           summary={gameState.turnSummary}
-          onContinue={() =>
-            setGameState((p) => (p ? { ...p, turnSummary: null } : p))
-          }
+          onContinue={handleCloseTurnSummary}
         />
       )}
 
@@ -1362,6 +2137,6 @@ const StatLine: React.FC<{ label: string; value: string; color?: string }> = ({
 }) => (
   <div className="flex items-center justify-between gap-2">
     <span className="text-[#B2B2B2] truncate">{label}</span>
-    <span className={`font-semibold shrink-0 ${color}`}>{value}</span>
+    <span className={`font-semibold shrink-0 truncate max-w-[62%] ${color}`}>{value}</span>
   </div>
 );

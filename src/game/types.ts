@@ -25,6 +25,20 @@ export type LocationId =
   | 'hospital'
   | 'cityhall';
 
+export type GoodId = 'whisky' | 'cigars' | 'silk' | 'morphine';
+
+export type PriceTrend = 'boom' | 'up' | 'flat' | 'down' | 'low';
+
+export type SpecialistId = 'safecracker' | 'driver' | 'lawyer' | 'accountant';
+
+export type HideoutUpgradeId = 'armory' | 'cellar' | 'scanner';
+
+export type RelationStatus = 'neutral' | 'tense' | 'war' | 'truce';
+
+export type HeistApproach = 'stealth' | 'brutal' | 'bribe';
+
+export type HeistTarget = 'bank' | 'jeweler' | 'train' | 'armored' | 'car_theft';
+
 export type TileKind = 'road' | 'building' | 'park' | 'water' | 'rail' | 'block';
 
 export interface MapTile {
@@ -49,6 +63,39 @@ export interface LocationDef {
   buyable?: boolean;
   buyPrice?: number;
   propertyIncome?: number;
+}
+
+export interface GoodDef {
+  id: GoodId;
+  name: string;
+  shortName: string;
+  unit: string;
+  minBuy: number;
+  maxBuy: number;
+  minSell: number;
+  maxSell: number;
+  wantedPerUnit: number;
+  pointsPerUnit: number;
+  buyAt: LocationId[];
+  sellAt: LocationId[];
+  riskLabel: string;
+}
+
+export interface SpecialistDef {
+  id: SpecialistId;
+  name: string;
+  nickname: string;
+  hireCost: number;
+  monthlyWage: number;
+  minRank: number;
+  effectText: string;
+}
+
+export interface HideoutUpgradeDef {
+  id: HideoutUpgradeId;
+  name: string;
+  cost: number;
+  effectText: string;
 }
 
 export interface WeaponDef {
@@ -87,6 +134,26 @@ export interface RankDef {
   respectBonus: number;
 }
 
+export type ContractKind =
+  | 'sell_goods'
+  | 'commit_crimes'
+  | 'extort_territory'
+  | 'win_shootout'
+  | 'earn_cash'
+  | 'low_wanted';
+
+export interface Contract {
+  id: string;
+  kind: ContractKind;
+  title: string;
+  target: number;
+  progress: number;
+  roundsLeft: number;
+  rewardCash: number;
+  rewardPoints: number;
+  goodFilter?: GoodId;
+}
+
 export interface Player {
   id: number;
   name: string;
@@ -97,26 +164,31 @@ export interface Player {
   y: number;
   movesLeft: number;
   cash: number;
-  fakeCash: number; // Blüten
+  fakeCash: number;
   bankBalance: number;
   loanAmount: number;
-  loanRoundsLeft: number; // 6-Runden-Pfändungsfrist wie im Original
-  loanInvestment: number; // Geld im Kreditgeschäft angelegt (passives Einkommen)
+  loanRoundsLeft: number;
+  loanInvestment: number;
   points: number;
   hp: number;
   maxHp: number;
-  wanted: number; // 0..100
+  wanted: number;
   jailTurns: number;
   weaponId: string;
   armorVest: boolean;
   dynamite: number;
   carId: string | null;
-  carCondition: number; // 0..100
-  booze: number; // Alkohol-Fässer
+  carCondition: number;
+  booze: number; // Legacy sync with goods.whisky
+  goods: Record<GoodId, number>;
   gangCount: number;
   gangPower: number;
   gangWages: number;
-  gangWeapons: number; // zusätzliche Waffen für Bande
+  gangWeapons: number;
+  specialists: SpecialistId[];
+  upgrades: HideoutUpgradeId[];
+  contracts: Contract[];
+  contractsCompleted: number;
   robbedArmoredCar: boolean;
   eliminatedMayor: boolean;
   crimesCommitted: number;
@@ -146,6 +218,38 @@ export interface LogEntry {
   tone: 'info' | 'good' | 'bad' | 'warn' | 'news';
 }
 
+export interface RelationEntry {
+  status: RelationStatus;
+  truceTurns: number;
+  tension: number; // 0..100
+}
+
+export interface WorldEffect {
+  id: string;
+  title: string;
+  body: string;
+  effectBadge: string;
+  priceBoostGood?: GoodId;
+  priceDropGood?: GoodId;
+  policeBoost?: boolean;
+  bribeDiscount?: boolean;
+  casinoBonus?: boolean;
+}
+
+export interface GoodMarketQuote {
+  buy: number;
+  sell: number;
+  trend: PriceTrend;
+}
+
+export interface MarketPrices {
+  harborBuy: number;
+  stationBuy: number;
+  pubSell: number;
+  casinoSell: number;
+  goods: Record<GoodId, GoodMarketQuote>;
+}
+
 export interface CombatEnemy {
   name: string;
   type: 'police' | 'guard' | 'rival' | 'mayor' | 'armored';
@@ -158,6 +262,7 @@ export interface CombatEnemy {
   rewardPoints: number;
   wantedGain: number;
   locationId?: LocationId;
+  triggerChaseOnWin?: boolean;
   onWinAction?:
     | 'bank_heist'
     | 'jeweler_heist'
@@ -166,7 +271,8 @@ export interface CombatEnemy {
     | 'mayor_hit'
     | 'extort_takeover'
     | 'police_escape'
-    | 'rival_duel';
+    | 'rival_duel'
+    | 'turf_defend';
 }
 
 export interface CombatState {
@@ -180,6 +286,74 @@ export interface CombatState {
   pointsWon?: number;
 }
 
+export interface HeistPlanState {
+  target: HeistTarget;
+  title: string;
+  subtitle: string;
+  baseLootMin: number;
+  baseLootMax: number;
+  bribeCost: number;
+  enemyHp: number;
+  enemyPower: number;
+  rewardPoints: number;
+  wantedGain: number;
+}
+
+export interface SafeCrackState {
+  target: 'bank' | 'jeweler' | 'train';
+  title: string;
+  stages: number;
+  zoneWidth: number; // Prozent (breiter = leichter)
+  speed: number;
+  lootCash: number;
+  rewardPoints: number;
+  wantedGain: number;
+  fallbackEnemy: CombatEnemy;
+}
+
+export interface ChaseState {
+  reason: string;
+  durationSec: number;
+  speedMult: number;
+  shields: number;
+  pendingCash: number;
+  pendingPoints: number;
+  pendingTag?: 'bank' | 'jeweler' | 'train' | 'armored' | 'car_theft';
+  stolenCarId?: string;
+}
+
+export interface HotwireState {
+  carId: string;
+  carName: string;
+  approach: HeistApproach;
+}
+
+export interface EventChoice {
+  id: string;
+  label: string;
+  hint: string;
+  minCash?: number;
+}
+
+export interface RandomEventState {
+  id: string;
+  title: string;
+  description: string;
+  kicker: string;
+  choices: EventChoice[];
+  resolvedText?: string;
+  resolvedTone?: 'good' | 'bad' | 'info';
+}
+
+export interface TurfAttackState {
+  attackerId: number;
+  attackerName: string;
+  attackerColor: string;
+  locationId: LocationId;
+  enemyHp: number;
+  enemyPower: number;
+}
+
 export interface CourtState {
   playerId: number;
   charge: string;
@@ -187,6 +361,7 @@ export interface CourtState {
   lawyerCost: number;
   bribeCost: number;
   baseSentence: number;
+  hasConsigliere: boolean;
   resolved: boolean;
   resultText?: string;
   finePaid?: number;
@@ -199,51 +374,54 @@ export interface TurnSummaryData {
   monthLabel: string;
   incomeProtection: number;
   incomeProperty: number;
+  accountantBonus: number;
   incomeInvestment: number;
   incomeBankInterest: number;
   expenseWages: number;
+  expenseSpecialists: number;
   expenseLoanInterest: number;
   netChange: number;
   foreclosed: boolean;
   rankUp?: string;
-  headline: {
-    title: string;
-    body: string;
-  };
-}
-
-export interface MarketPrices {
-  harborBuy: number;
-  stationBuy: number;
-  pubSell: number;
-  casinoSell: number;
+  escalationLabel: string;
+  headline: WorldEffect;
 }
 
 export interface GameConfig {
   players: Array<{ name: string; isAI: boolean }>;
-  endYear: number | null; // null = Open-End bis Siegbedingung
+  endYear: number | null;
   difficulty: Difficulty;
 }
 
 export interface GameState {
   phase: GamePhase;
-  round: number; // 1 = Jan 1925
+  round: number;
   year: number;
-  month: number; // 1..12
+  month: number;
   endYear: number | null;
   difficulty: Difficulty;
   currentPlayerIndex: number;
   players: Player[];
   territories: Partial<Record<LocationId, TerritoryControl>>;
+  relations: Record<string, RelationEntry>; // key: "minId-maxId"
   police: MovingEntity;
   armoredCar: MovingEntity;
+  roadblock: MovingEntity;
   market: MarketPrices;
+  worldEffect: WorldEffect;
+  escalation: 1 | 2 | 3 | 4;
   logs: LogEntry[];
   nextLogId: number;
   activeLocation: LocationId | null;
   activeCombat: CombatState | null;
   activeCasino: boolean;
   activeCourt: CourtState | null;
+  activeHeistPlan: HeistPlanState | null;
+  activeSafeCrack: SafeCrackState | null;
+  activeChase: ChaseState | null;
+  activeHotwire: HotwireState | null;
+  activeEvent: RandomEventState | null;
+  activeTurfAttack: TurfAttackState | null;
   turnSummary: TurnSummaryData | null;
   winnerId: number | null;
   winReason: string | null;

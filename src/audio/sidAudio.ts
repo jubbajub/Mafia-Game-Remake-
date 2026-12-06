@@ -226,6 +226,52 @@ class SidAudioEngine {
     });
   }
 
+  public lockClick() {
+    if (!this.sfxEnabled) return;
+    this.playTone(1480, 0.035, 'square', 0.065, 0, 980);
+  }
+
+  public safeOpen() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.14, 0.1, 0, 750);
+    this.playTone(523, 0.08, 'square', 0.07, 0.09);
+    this.playTone(659, 0.08, 'square', 0.07, 0.17);
+    this.playTone(1046, 0.24, 'square', 0.08, 0.25);
+  }
+
+  public spark() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.08, 0.12, 0, 3200);
+    this.playTone(760, 0.06, 'sawtooth', 0.06, 0.02, 1320);
+  }
+
+  public alarm() {
+    if (!this.sfxEnabled) return;
+    for (let i = 0; i < 3; i++) {
+      this.playTone(980, 0.11, 'square', 0.075, i * 0.18, 720);
+    }
+  }
+
+  public crash() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.24, 0.19, 0, 620);
+    this.playTone(120, 0.2, 'sawtooth', 0.1, 0, 36);
+  }
+
+  public cardDeal() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.035, 0.06, 0, 2600);
+    this.playTone(540, 0.03, 'triangle', 0.04);
+  }
+
+  public contractDone() {
+    if (!this.sfxEnabled) return;
+    const notes = [440, 554, 659, 880];
+    notes.forEach((n, idx) => {
+      this.playTone(n, idx === 3 ? 0.28 : 0.07, 'square', 0.07, idx * 0.07);
+    });
+  }
+
   // --- 3-stimmige 1920er-Chicago-Noir SID-Chiptune (c-Moll) ---
   public startTheme() {
     if (this.musicTimer !== null) return;

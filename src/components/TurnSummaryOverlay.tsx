@@ -26,7 +26,7 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
         </div>
 
         <div className="p-5 flex flex-col gap-4 text-sm">
-          {/* Chicago Tribune */}
+          {/* Chicago Tribune mit echtem Welteffekt */}
           <div className="bg-[#E5E0C9] text-black p-3 border-2 border-[#4A4A4A]">
             <div className="text-[10px] font-bold tracking-widest border-b border-black pb-0.5 text-center">
               THE CHICAGO TRIBUNE · EXTRA
@@ -35,6 +35,9 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
               {summary.headline.title}
             </div>
             <div className="text-xs mt-1 text-center">{summary.headline.body}</div>
+            <div className="mt-2 pt-1 border-t border-black/30 text-[11px] font-bold text-center text-[#813338]">
+              WELTEFFEKT: {summary.headline.effectBadge} · LAGE: {summary.escalationLabel}
+            </div>
           </div>
 
           <div className="text-xs text-[#B2B2B2]">
@@ -44,9 +47,15 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
           <div className="bg-black border border-[#4A4A4A] p-3 flex flex-col gap-1.5 text-xs">
             <Row label="Schutzgeld-Einnahmen" value={summary.incomeProtection} positive />
             <Row label="Immobilien-Gewinne" value={summary.incomeProperty} positive />
+            {summary.accountantBonus > 0 && (
+              <Row label="Buchhalter-Bonus (+15%)" value={summary.accountantBonus} positive />
+            )}
             <Row label="Kredit-Anlage Zinsen (8%)" value={summary.incomeInvestment} positive />
             <Row label="Bank-Zinsen (2,5%)" value={summary.incomeBankInterest} positive />
             <Row label="Banden-Gagen" value={-summary.expenseWages} />
+            {summary.expenseSpecialists > 0 && (
+              <Row label="Spezialisten-Gagen" value={-summary.expenseSpecialists} />
+            )}
             {summary.expenseLoanInterest > 0 && (
               <Row label="Kredit-Hai Zinsen (auf Schuld)" value={-summary.expenseLoanInterest} />
             )}

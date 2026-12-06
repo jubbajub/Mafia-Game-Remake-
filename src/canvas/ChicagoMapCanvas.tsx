@@ -230,6 +230,22 @@ export const ChicagoMapCanvas: React.FC<ChicagoMapCanvasProps> = ({
       ctx.fillRect(ax + 29, ay + 16, 7, 4);
     }
 
+    // 5b. Temporäre Polizei-Straßensperre
+    if (state.roadblock?.active) {
+      const rx = state.roadblock.x * TILE_W + 6;
+      const ry = state.roadblock.y * TILE_H + 18;
+      ctx.fillStyle = C64.red;
+      ctx.fillRect(rx, ry, 44, 12);
+      ctx.fillStyle = C64.white;
+      ctx.fillRect(rx + 4, ry, 8, 12);
+      ctx.fillRect(rx + 18, ry, 8, 12);
+      ctx.fillRect(rx + 32, ry, 8, 12);
+      ctx.fillStyle = C64.yellow;
+      ctx.font = 'bold 7px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SPERRE', rx + 22, ry + 22);
+    }
+
     // 6. Spieler-Figuren / Autos
     state.players.forEach((p, idx) => {
       if (!p.alive) return;

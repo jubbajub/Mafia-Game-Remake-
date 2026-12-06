@@ -28,4 +28,16 @@
 - **Anfrage:** Persönlichen Hinweis („Von Sefer für seinen besten Freund André. Als nächstes baue ich ein Fußball- Manager 😀.“) während des Ladens auf dem C64-Bildschirm anzeigen.
 - **Umsetzung:** Widmung im C64-Stil (`#EDF171` auf `#23217C`) in `C64BootScreen` ergänzt und Anzeigedauer auf 4,8 Sekunden erhöht (weiterhin per Klick/Taste überspringbar).
 
+## [2026-12-06] Große Gameplay-Erweiterung („Chicago Underground“)
+- **Anfrage:** Spiel spannender und abwechslungsreicher machen (alle 5 Schwerpunkte bestätigt: Ereignisse/Missionen, aktive Bandenkriege, neue 8-Bit Minispiele mit Überfall-Planung, tieferer Schwarzmarkt, Spezialisten/Upgrades; ausgewogene Eskalation).
+- **Umsetzung:**
+  - **Interaktive Ereignisse & Kontrakte:** 6 spielbare Monats-Zufallsereignisse mit echten Wahloptionen, dynamische *Chicago Tribune*-Welteffekte (realer Einfluss auf Preise/Polizei/Casino) und ein `JOBS`-Tab mit 2 laufenden Aufträgen inkl. Fortschrittsbalken & Bonus-Frist.
+  - **Aktive Bandenkriege & Diplomatie:** Beziehungsstatus (`Neutral`, `Gespannt`, `Blutfehde`, `Friede`), Waffenstillstand ($450), Sabotage ($500), direktes Bandenduell sowie aktive KI-Revierangriffe mit Verteidigungs-Entscheidung.
+  - **Überfall-Planer & 8-Bit Minispiele:** Taktikwahl (`Leise`, `Bestechung`, `Brachial`) vor Bank, Juwelier, Postzug, Geldtransporter & Autodiebstahl; neue Minispiele **Tresorknacker** (VIC-II Zahlenschloss), **Chicago Chase** (3-spurige Verfolgungsjagd), **Kurzschließen** (Kabel-Sequenz) sowie **17 & 4 (Black Jack)** im Casino.
+  - **4-Waren-Schwarzmarkt:** Whisky, Kuban. Zigarren, Schmuggel-Seide und Morphium (Klinik-Hintertür) inkl. Preis-Trend-Anzeigen (`BOOM`, `↑`, `↓`, `TIEF`).
+  - **Spezialisten & Unterschlupf-Upgrades:** 4 einzigartige Spezialisten (*Safeknacker*, *Fluchtfahrer*, *Consigliere*, *Buchhalter*) im Blauen Engel und 3 permanente Upgrades (*Geheimkeller*, *Waffenlager*, *Funkscanner*) im Hotel Palace.
+  - **Eskalation & Save-Migration:** 4-stufige Eskalationskurve inkl. temporärer Polizei-Straßensperre auf der Karte; automatische Migration älterer `localStorage`-Diskettenstände.
+  - **Audio:** 7 neue 8-Bit SID-SFX (Schloss-Klick, Tresor-Öffnung, Funken, Alarm, Crash, Karten-Ausgabe, Auftrags-Fanfare).
+
+
 
