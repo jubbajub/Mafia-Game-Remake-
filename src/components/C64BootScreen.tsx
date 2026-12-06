@@ -23,7 +23,7 @@ export const C64BootScreen: React.FC<C64BootScreenProps> = ({ onDone }) => {
 
   useEffect(() => {
     const timers: number[] = [];
-    const delays = [260, 460, 660, 920, 1160, 1340];
+    const delays = [260, 480, 720, 1000, 3900, 4250];
     delays.forEach((d, idx) => {
       timers.push(
         window.setTimeout(() => {
@@ -37,7 +37,7 @@ export const C64BootScreen: React.FC<C64BootScreenProps> = ({ onDone }) => {
     timers.push(
       window.setTimeout(() => {
         onDone();
-      }, 1680)
+      }, 4800)
     );
 
     const handleSkip = (e: KeyboardEvent) => {
@@ -64,14 +64,29 @@ export const C64BootScreen: React.FC<C64BootScreenProps> = ({ onDone }) => {
       className="w-full min-h-[520px] sm:min-h-[600px] bg-[#706DEB] p-4 sm:p-10 flex items-center justify-center text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#EDF171]"
       aria-label="C64 Startsequenz überspringen"
     >
-      <div className="w-full max-w-4xl min-h-[420px] sm:min-h-[480px] bg-[#2E2C9B] p-5 sm:p-8 font-c64 text-[#706DEB] text-[10px] sm:text-sm leading-6 sm:leading-8 tracking-wide relative">
-        {LINES.slice(0, visibleCount).map((line, i) => (
-          <div key={i} className="whitespace-pre-wrap min-h-[1.5rem]">
-            {line}
-          </div>
-        ))}
-        <span className="inline-block w-3 h-4 bg-[#706DEB] align-middle c64-blink mt-1" />
-        <div className="absolute bottom-4 right-5 font-term text-xs text-[#75CEC8] opacity-80">
+      <div className="w-full max-w-4xl min-h-[420px] sm:min-h-[480px] bg-[#2E2C9B] p-5 sm:p-8 font-c64 text-[#706DEB] text-[10px] sm:text-sm leading-6 sm:leading-8 tracking-wide relative flex flex-col justify-between">
+        <div>
+          {LINES.slice(0, visibleCount).map((line, i) => (
+            <div key={i} className="whitespace-pre-wrap min-h-[1.5rem]">
+              {line}
+            </div>
+          ))}
+          <span className="inline-block w-3 h-4 bg-[#706DEB] align-middle c64-blink mt-1" />
+        </div>
+
+        <div className="my-6 border-2 border-[#706DEB] bg-[#23217C] px-4 py-4 sm:px-6 sm:py-5 text-center">
+          <p className="font-term text-sm sm:text-lg font-semibold text-[#EDF171] leading-relaxed">
+            Von Sefer für seinen besten Freund André.
+            <br />
+            Als nächstes baue ich ein Fußball- Manager{' '}
+            <span className="font-sans" role="img" aria-label="grinsendes Gesicht">
+              😀
+            </span>
+            .
+          </p>
+        </div>
+
+        <div className="text-right font-term text-xs text-[#75CEC8] opacity-80">
           Klick / Taste zum Überspringen
         </div>
       </div>

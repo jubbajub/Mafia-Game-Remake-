@@ -24,3 +24,8 @@
 - **Ursache:** Root-`devDependency` `esbuild@^0.25.0` kollidierte mit `peerOptional esbuild@"^0.27.0 || ^0.28.0"` von `vite@8.4.1`.
 - **Umsetzung:** Unbenutztes `esbuild@^0.25.0` aus `package.json` entfernt (Vite 8 bringt eigenen Bundler mit und `esbuild` ist optional).
 
+## [2026-12-06] Widmung auf dem C64-Ladebildschirm
+- **Anfrage:** Persönlichen Hinweis („Von Sefer für seinen besten Freund André. Als nächstes baue ich ein Fußball- Manager 😀.“) während des Ladens auf dem C64-Bildschirm anzeigen.
+- **Umsetzung:** Widmung im C64-Stil (`#EDF171` auf `#23217C`) in `C64BootScreen` ergänzt und Anzeigedauer auf 4,8 Sekunden erhöht (weiterhin per Klick/Taste überspringbar).
+
+
