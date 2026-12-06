@@ -18,3 +18,9 @@
     - Interaktive Minispiele: **Schießerei** mit Timing-Fadenkreuz, **8-Bit Roulette**, **Einarmiger Bandit**, **Schwurgericht/Knastausbruch**.
     - Optionaler CRT-Scanline-Filter, Tastatursteuerung (Pfeiltasten/WASD, Enter, Space, Esc) sowie Mobile Touch-Targets (>= 44px) inkl. D-Pad.
   - **Audio (`src/audio/sidAudio.ts`):** 13 synthetisierte 8-Bit SFX (Revolver, Tommy-Gun-Salve, Dynamit, Sirene, Kasse, Knasttür, Roulette, Fanfare u. a.) + zuschaltbare 3-stimmige 1920er-Noir-Chiptune.
+
+## [2026-12-06] Fix: Vercel Build-Fehler (`ERESOLVE esbuild` vs. `vite@8.4.1`)
+- **Anfrage:** Behebung von `npm error code ERESOLVE` beim Vercel-Deployment.
+- **Ursache:** Root-`devDependency` `esbuild@^0.25.0` kollidierte mit `peerOptional esbuild@"^0.27.0 || ^0.28.0"` von `vite@8.4.1`.
+- **Umsetzung:** Unbenutztes `esbuild@^0.25.0` aus `package.json` entfernt (Vite 8 bringt eigenen Bundler mit und `esbuild` ist optional).
+
