@@ -1,0 +1,109 @@
+import React from 'react';
+import { sidAudio } from '../audio/sidAudio';
+import { formatMoney } from '../game/engine';
+import type { TurnSummaryData } from '../game/types';
+
+interface TurnSummaryOverlayProps {
+  summary: TurnSummaryData;
+  onContinue: () => void;
+}
+
+export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
+  summary,
+  onContinue,
+}) => {
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Monatsabrechnung"
+    >
+      <div className="w-full max-w-lg bg-[#0E0E1A] border-2 border-[#EDF171] text-white font-term">
+        <div className="px-4 py-3 bg-[#2E2C9B] border-b-2 border-[#EDF171] flex items-center justify-between">
+          <span className="font-c64 text-xs text-[#EDF171]">MONATSABRECHNUNG</span>
+          <span className="text-xs text-[#75CEC8]">{summary.monthLabel}</span>
+        </div>
+
+        <div className="p-5 flex flex-col gap-4 text-sm">
+          {/* Chicago Tribune */}
+          <div className="bg-[#E5E0C9] text-black p-3 border-2 border-[#4A4A4A]">
+            <div className="text-[10px] font-bold tracking-widest border-b border-black pb-0.5 text-center">
+              THE CHICAGO TRIBUNE · EXTRA
+            </div>
+            <div className="font-c64 text-[11px] mt-2 leading-5 text-center">
+              {summary.headline.title}
+            </div>
+            <div className="text-xs mt-1 text-center">{summary.headline.body}</div>
+          </div>
+
+          <div className="text-xs text-[#B2B2B2]">
+            Bilanz für <strong style={{ color: summary.playerColor }}>{summary.playerName}</strong>
+          </div>
+
+          <div className="bg-black border border-[#4A4A4A] p-3 flex flex-col gap-1.5 text-xs">
+            <Row label="Schutzgeld-Einnahmen" value={summary.incomeProtection} positive />
+            <Row label="Immobilien-Gewinne" value={summary.incomeProperty} positive />
+            <Row label="Kredit-Anlage Zinsen (8%)" value={summary.incomeInvestment} positive />
+            <Row label="Bank-Zinsen (2,5%)" value={summary.incomeBankInterest} positive />
+            <Row label="Banden-Gagen" value={-summary.expenseWages} />
+            {summary.expenseLoanInterest > 0 && (
+              <Row label="Kredit-Hai Zinsen (auf Schuld)" value={-summary.expenseLoanInterest} />
+            )}
+            <div className="border-t border-[#4A4A4A] pt-1.5 mt-1 flex justify-between font-bold text-sm">
+              <span>Netto-Veränderung</span>
+              <span className={summary.netChange >= 0 ? 'text-[#A9FF9F]' : 'text-[#C46C71]'}>
+                {summary.netChange >= 0 ? '+' : ''}
+                {formatMoney(summary.netChange)}
+              </span>
+            </div>
+          </div>
+
+          {summary.rankUp && (
+            <div className="bg-[#193A18] border border-[#A9FF9F] p-2.5 text-xs text-[#A9FF9F] text-center font-bold">
+              RANG-AUFSTIEG! Du bist jetzt: {summary.rankUp.toUpperCase()}!
+            </div>
+          )}
+
+          {summary.foreclosed && (
+            <div className="bg-[#3D171A] border border-[#C46C71] p-2.5 text-xs text-[#C46C71] font-bold">
+              PFÄNDUNG! Tony hat deine Schulden nach 6 Runden eingetrieben — alle Besitztümer verloren!
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              sidAudio.keyClick();
+              onContinue();
+            }}
+            className="min-h-[48px] bg-[#EDF171] hover:bg-white text-black font-c64 text-xs border-2 border-white cursor-pointer"
+          >
+            WEITER (ENTER)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Row: React.FC<{ label: string; value: number; positive?: boolean }> = ({
+  label,
+  value,
+  positive,
+}) => (
+  <div className="flex justify-between">
+    <span className="text-[#B2B2B2]">{label}</span>
+    <span
+      className={
+        value === 0
+          ? 'text-[#7B7B7B]'
+          : positive || value > 0
+          ? 'text-[#A9FF9F]'
+          : 'text-[#C46C71]'
+      }
+    >
+      {value > 0 ? `+${formatMoney(value)}` : formatMoney(value)}
+    </span>
+  </div>
+);

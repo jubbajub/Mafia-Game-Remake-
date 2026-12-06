@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    background-color: #0A0A0A;
+    color: #F4F4F5;
+    overflow-x: hidden;
+  }
+}
+
+.font-c64 {
+  font-family: 'Press Start 2P', 'IBM Plex Mono', monospace;
+}
+
+.font-term {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.24) 3px,
+    rgba(0, 0, 0, 0.24) 4px
+  );
+}
+
+.crt-vignette {
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .c64-blink {
+    animation: none !important;
+  }
+}
+
+@keyframes c64-cursor-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.c64-blink {
+  animation: c64-cursor-blink 1s steps(1, end) infinite;
+}
