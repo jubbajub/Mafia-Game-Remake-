@@ -49,3 +49,44 @@
   - **Scharfschützen-Attentat (`SniperModal.tsx` im Rathaus):** Zielfernrohr-Canvas mit Herzschlag-Schwankung, Seitenwind (mph + Vorhalt), `ATEM HALTEN`, 2 Bodyguards, 2 Schüsse, Waffenlager-Bonus, Auto-Wertung & direkte Verfolgungsjagd bei Treffer.
   - **Schleich-Einbruch (`StealthHeistModal.tsx` vor Tresor):** Grundriss-Vorstufe für leise Überfälle (Bank, Juwelier, Postzug) mit Wachen, Kameras, optionalem Stromkasten `B` (schaltet Kameras aus & erleichtert `SafeCrackModal`), Bonuskasse `$`, Funkscanner-Routenanzeige & Auto-Wertung.
   - **Engine & Audio:** Rückwärtskompatible Save-Migration (`fakeCashQuality`, aktive Minispiel-Felder) in `src/game/engine.ts` sowie 6 neue SID-SFX (`pressStamp`, `sonarPing`, `chipClink`, `heartbeat`, `sniperShot`, `powerDown`) in `src/audio/sidAudio.ts`.
+
+## [2026-12-06] Vorbelegte Spielernamen angepasst
+- **Anfrage:** Vorbelegte Spielernamen auf `Don Andrè` und `Al Sefer` ändern.
+- **Umsetzung:** Standardnamen im Startbildschirm (`TitleScreen.tsx`) und ersten Standard-Rivalen (`constants.ts`) auf `Don Andrè` und `Al Sefer` gesetzt.
+
+## [2026-12-06] v1.01 — Versionierung & automatisches Build-Datum
+- **Anfrage:** Bei jeder Änderung die Versionsnummer um `.01` erhöhen und das Datum des letzten Builds sichtbar anzeigen.
+- **Regel (ab sofort verbindlich):** `APP_VERSION` in `src/game/version.ts` bei jeder künftigen Änderung um `+0.01` inkrementieren (`1.01` → `1.02` → `1.03` …).
+- **Umsetzung:**
+  - `src/game/version.ts` angelegt (`APP_VERSION = '1.01'`, `BUILD_DATE`).
+  - `vite.config.ts` injiziert `__BUILD_DATE__` automatisch bei jedem Build (`de-DE`, `Europe/Berlin`, Datum & Uhrzeit).
+  - Anzeige im Footer des Startbildschirms (`TitleScreen.tsx`) sowie kompakt in der Kopfzeile (`App.tsx`, inkl. Tooltip).
+
+## [2026-12-07] v1.02 — Mobile Safe-Area & Schutz vor unterer Smartphone-Navigation
+- **Anfrage:** Auf manchen Smartphones lässt sich die untere System-/Browser-Navigation nicht ausblenden und überlappt das Spielmenü. UI entsprechend anpassen.
+- **Umsetzung:**
+  - `viewport-fit=cover` in `index.html` ergänzt, damit `env(safe-area-inset-bottom)` zuverlässig greift.
+  - Hauptlayout (`App.tsx`) von statischem `min-h-screen` (`100vh`) auf dynamisches `min-h-[100dvh]` umgestellt und `<main>` mit großzügigem mobilen Bottom-Padding (`calc(5rem + env(safe-area-inset-bottom))`) versehen.
+  - Alle `fixed inset-0` Overlays & Minispiel-Modals auf `h-[100dvh]`, `overflow-y-auto overscroll-contain`, `items-start sm:items-center` und `pb-[calc(4.5rem+env(safe-area-inset-bottom))]` umgestellt; `LocationModal` & `DiskModal` auf `max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))]` angepasst.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.02` erhöht.
+
+## [2026-12-07] v1.03 — Aktiver Kneipen-Gelegenheitsjob (max. 1× pro Zug)
+- **Anfrage:** Gelegenheitsjob in der Kneipe (`Blauer Engel`) auf maximal 1× pro Zug begrenzen und mit einer aktiven Aufgabe versehen.
+- **Umsetzung:**
+  - Neues Minispiel-Modal `PubJobModal.tsx` mit 3 zufälligen aktiven Aufgaben (ohne Auto-Skip): **Whisky zapfen** (3 Gläser exakt bis zur Markierung), **Türsteher-Code** (Klopfzeichen merken & wiederholen, 2 Runden) und **Kassensturz** (3 Hinterzimmer-Quittungen unter 24s Zeitdruck).
+  - `pubJobDoneThisTurn` & `activePubJob` in `types.ts` und rückwärtskompatibel in `engine.ts` ergänzt; wird beim Zugwechsel in `App.tsx` zurückgesetzt.
+  - Button im *Blauen Engel* (`LocationModal.tsx`) startet die aktive Aufgabe und sperrt sich nach Abschluss für den laufenden Zug (`Gelegenheitsjob (1×/Zug ✓)`).
+  - `APP_VERSION` in `src/game/version.ts` auf `1.03` erhöht.
+
+## [2026-12-07] v1.04 — Globale 3-Stufen-Schwierigkeitswahl (33%/66%/100%) & fairer Shuffle-Bag
+- **Anfrage:** Vor jeder gestarteten Aufgabe im gesamten Spiel 3 Schwierigkeitsstufen anbieten (**Leicht = 33%**, **Mittel = 66%**, **Schwer = 100%** Gewinn/Ertrag/Beute). Zufällige Spielauswahl ohne Wiederholung (z. B. 3 Kneipen-Spiele), sodass jedes Spiel gleich oft dran kommt.
+- **Umsetzung:**
+  - Zentrale Komponente `TaskDifficultyModal.tsx` inkl. `TASK_DIFFICULTY_META` & `scaleReward()` erstellt und vor alle 9 Aufgaben-Minispiele geschaltet (`PubJob`, `Press`, `Boat`, `Breakout`, `Sniper`, `StealthHeist`, `SafeCrack`, `Hotwire`, `Chase`).
+  - Echte mechanische Skalierung je Stufe (Tempo, Zielzonenbreite, Zeitlimit, Kabellänge/Schilde) plus exakte Ertragsskalierung auf **33% / 66% / 100%**.
+  - Generische `drawFromShuffleBag()`-Funktion in `src/game/engine.ts` inkl. persistiertem `pubJobBag` & `lastPubJobKind` (inkl. Save-Migration). Bei Abbruch vor Spielstart wird das gezogene Spiel wieder nach vorn gelegt (kein Reroll-Exploit).
+  - `APP_VERSION` in `src/game/version.ts` auf `1.04` erhöht.
+
+
+
+
+

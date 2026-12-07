@@ -5,7 +5,19 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const buildDate = new Intl.DateTimeFormat('de-DE', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Berlin',
+  }).format(new Date());
+
   return {
+    define: {
+      __BUILD_DATE__: JSON.stringify(buildDate),
+    },
     plugins: [
       react(),
       tailwindcss(),

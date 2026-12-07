@@ -20,14 +20,17 @@ export const HotwireModal: React.FC<HotwireModalProps> = ({
   onSuccess,
   onFail,
 }) => {
+  const diff = hotwire.difficulty ?? 'hard';
+  const maxMistakes = diff === 'easy' ? 3 : 2;
   const sequence = useMemo(() => {
-    const len = hotwire.approach === 'bribe' ? 3 : 4;
+    const base = hotwire.approach === 'bribe' ? 3 : 4;
+    const len = diff === 'easy' ? Math.max(2, base - 1) : diff === 'hard' ? base + 1 : base;
     const arr: string[] = [];
     for (let i = 0; i < len; i++) {
       arr.push(WIRES[Math.floor(Math.random() * WIRES.length)].id);
     }
     return arr;
-  }, [hotwire.approach]);
+  }, [hotwire.approach, diff]);
 
   const [showing, setShowing] = useState(true);
   const [step, setStep] = useState(0);
@@ -47,7 +50,7 @@ export const HotwireModal: React.FC<HotwireModalProps> = ({
     } else {
       const m = mistakes + 1;
       setMistakes(m);
-      if (m >= 2) {
+      if (m >= maxMistakes) {
         sidAudio.alarm();
         setStatus('lost');
       } else {
@@ -59,7 +62,7 @@ export const HotwireModal: React.FC<HotwireModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain bg-black/85 flex items-start sm:items-center justify-center p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Auto kurzschließen"

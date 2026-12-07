@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
 import { C64 } from '../game/constants';
 import type { SniperState } from '../game/types';
+import { TASK_DIFFICULTY_META } from './TaskDifficultyModal';
 
 export interface SniperResult {
   hitMayor: boolean;
@@ -25,6 +26,8 @@ export const SniperModal: React.FC<SniperModalProps> = ({
   onComplete,
   onCancel,
 }) => {
+  const diff = sniper.difficulty ?? 'hard';
+  const meta = TASK_DIFFICULTY_META[diff];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [shotsLeft, setShotsLeft] = useState(2);
   const [windMph] = useState(() => {
@@ -72,23 +75,23 @@ export const SniperModal: React.FC<SniperModalProps> = ({
     setFlashTicks(5);
 
     const ent = entitiesRef.current;
-    const swayMult = (hasArmory ? 0.62 : 1) * (breathRef.current ? 0.22 : 1);
+    const swayMult = (hasArmory ? 0.62 : 1) * meta.speedMult * (breathRef.current ? 0.22 : 1);
     const swayX = Math.sin(ent.phase * 1.7) * 14 * swayMult;
     const swayY = Math.cos(ent.phase * 2.3) * 10 * swayMult;
 
     const impactX = aimRef.current.x + swayX + windOffsetPx;
     const impactY = aimRef.current.y + swayY;
 
-    // Check window bars / bodyguards blocking first (y around 112..158)
     const hitGuard =
-      (Math.abs(impactX - ent.guard1X) < 13 && impactY >= 106 && impactY <= 160) ||
-      (Math.abs(impactX - ent.guard2X) < 13 && impactY >= 106 && impactY <= 160);
+      (Math.abs(impactX - ent.guard1X) < 12 && impactY >= 106 && impactY <= 160) ||
+      (Math.abs(impactX - ent.guard2X) < 12 && impactY >= 106 && impactY <= 160);
 
+    const hitRadius = Math.round(13 * meta.zoneMult);
     const hitMayor =
       !hitGuard &&
-      Math.abs(impactX - ent.mayorX) < 13 &&
-      impactY >= 104 &&
-      impactY <= 156;
+      Math.abs(impactX - ent.mayorX) < hitRadius &&
+      impactY >= 102 &&
+      impactY <= 158;
 
     if (hitMayor) {
       finish({
@@ -186,7 +189,7 @@ export const SniperModal: React.FC<SniperModalProps> = ({
       setFlashTicks((f) => (f > 0 ? f - 1 : 0));
 
       // Move mayor & guards
-      ent.mayorX += ent.mayorDir * (reduced ? 0.55 : 0.9);
+      ent.mayorX += ent.mayorDir * meta.speedMult * (reduced ? 0.55 : 0.9);
       if (ent.mayorX < 84 || ent.mayorX > W - 84) ent.mayorDir *= -1;
       ent.guard1X = ent.mayorX - 38 + Math.sin(ent.phase * 1.1) * 26;
       ent.guard2X = ent.mayorX + 38 + Math.cos(ent.phase * 0.95) * 26;
@@ -244,7 +247,7 @@ export const SniperModal: React.FC<SniperModalProps> = ({
       }
 
       // Scope sway crosshair
-      const swayMult = (hasArmory ? 0.62 : 1) * (breathRef.current ? 0.22 : 1);
+      const swayMult = (hasArmory ? 0.62 : 1) * meta.speedMult * (breathRef.current ? 0.22 : 1);
       const cx = a.x + Math.sin(ent.phase * 1.7) * 14 * swayMult;
       const cy = a.y + Math.cos(ent.phase * 2.3) * 10 * swayMult;
 
@@ -317,7 +320,7 @@ export const SniperModal: React.FC<SniperModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center bg-black/90 p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-lg border-4 border-[#EDF171] bg-[#12121A] text-[#F1F5F9] shadow-[8px_8px_0_#000]">
         <div className="flex items-center justify-between border-b-4 border-[#EDF171] bg-[#2D2614] px-3 py-2">
           <div>

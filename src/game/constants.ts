@@ -41,7 +41,7 @@ export const PLAYER_COLORS = [
 ];
 
 export const DEFAULT_RIVAL_NAMES = [
-  'AL CAPONE',
+  'Al Sefer',
   'BUGSY MORAN',
   'LUCKY LUCIANO',
   'DUTCH SCHULTZ',

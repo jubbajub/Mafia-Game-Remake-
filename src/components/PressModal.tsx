@@ -3,6 +3,7 @@ import { sidAudio } from '../audio/sidAudio';
 import { C64 } from '../game/constants';
 import { formatMoney } from '../game/engine';
 import type { PressState } from '../game/types';
+import { scaleReward, TASK_DIFFICULTY_META } from './TaskDifficultyModal';
 
 export interface PressResult {
   fakeEarned: number;
@@ -72,7 +73,9 @@ export const PressModal: React.FC<PressModalProps> = ({
   const [align, setAlign] = useState(52);
   const [jamTicks, setJamTicks] = useState(0);
   const [stampAnim, setStampAnim] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(42);
+  const diff = press.difficulty ?? 'hard';
+  const meta = TASK_DIFFICULTY_META[diff];
+  const [timeLeft, setTimeLeft] = useState(() => Math.round(42 * meta.timeMult));
   const [status, setStatus] = useState<'playing' | 'done'>('playing');
   const [finalResult, setFinalResult] = useState<PressResult | null>(null);
   const [msg, setMsg] = useState(
@@ -86,7 +89,7 @@ export const PressModal: React.FC<PressModalProps> = ({
     align: (Math.random() < 0.5 ? -1 : 1) * 0.72,
   });
 
-  const zoneHalf = hasAccountant ? 14 : 11;
+  const zoneHalf = Math.min(26, Math.round((hasAccountant ? 14 : 11) * meta.zoneMult));
 
   const finishRun = useCallback(
     (allScores: number[], auto = false) => {
@@ -95,13 +98,14 @@ export const PressModal: React.FC<PressModalProps> = ({
           ? Math.round(allScores.reduce((a, b) => a + b, 0) / allScores.length)
           : 50;
       const g = gradeFromScore(avg);
-      const fakeEarned = Math.max(200, Math.round((press.baseFake * g.mult) / 10) * 10);
+      const rawFake = Math.max(200, Math.round((press.baseFake * g.mult) / 10) * 10);
+      const fakeEarned = scaleReward(rawFake, diff, 10);
       const res: PressResult = {
         fakeEarned,
         quality: g.quality,
         grade: g.grade,
         auto,
-        summary: `Note ${g.grade} (${g.label}) — ${formatMoney(fakeEarned)} Falschgeld (Qualität ${g.quality}%)`,
+        summary: `Note ${g.grade} (${meta.label} ${meta.rewardPct}) — ${formatMoney(fakeEarned)} Falschgeld (Qualität ${g.quality}%)`,
       };
       setFinalResult(res);
       setStatus('done');
@@ -144,7 +148,8 @@ export const PressModal: React.FC<PressModalProps> = ({
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const speedFactor = (hasAccountant ? 0.72 : 1) * (1 + (sheet - 1) * 0.16) * (reduced ? 0.65 : 1);
+    const speedFactor =
+      (hasAccountant ? 0.72 : 1) * (1 + (sheet - 1) * 0.16) * meta.speedMult * (reduced ? 0.65 : 1);
 
     const id = window.setInterval(() => {
       if (Math.random() < 0.06) {
@@ -352,7 +357,7 @@ export const PressModal: React.FC<PressModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center bg-black/85 p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-lg border-4 border-[#6C5EB5] bg-[#141226] text-[#F1F5F9] shadow-[8px_8px_0_#000]">
         {/* Header */}
         <div className="flex items-center justify-between border-b-4 border-[#6C5EB5] bg-[#352879] px-3 py-2">

@@ -3,6 +3,7 @@ import { sidAudio } from '../audio/sidAudio';
 import { C64 } from '../game/constants';
 import { formatMoney } from '../game/engine';
 import type { BoatState } from '../game/types';
+import { scaleReward, TASK_DIFFICULTY_META } from './TaskDifficultyModal';
 
 export interface BoatResult {
   success: boolean;
@@ -158,10 +159,12 @@ export const BoatModal: React.FC<BoatModalProps> = ({
   onCancel,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const diff = boat.difficulty ?? 'hard';
+  const meta = TASK_DIFFICULTY_META[diff];
   const [sector, setSector] = useState<1 | 2>(1);
   const [alarm, setAlarm] = useState(0);
   const [engineOff, setEngineOff] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(55);
+  const [timeLeft, setTimeLeft] = useState(() => Math.round(55 * meta.timeMult));
   const [whiskyBag, setWhiskyBag] = useState(3); // Basis-Ladung
   const [cigarsBag, setCigarsBag] = useState(1);
   const [status, setStatus] = useState<'playing' | 'done'>('playing');
@@ -306,11 +309,11 @@ export const BoatModal: React.FC<BoatModalProps> = ({
       // Patrol boats & searchlight detection
       let spotted = false;
       for (const pb of w.patrols) {
-        pb.x += pb.speed * (reduced ? 0.65 : 1);
+        pb.x += pb.speed * meta.speedMult * (reduced ? 0.65 : 1);
         if (Math.abs(pb.x - pb.baseX) > pb.patrolRange) {
           pb.speed *= -1;
         }
-        pb.angle += pb.rotSpeed * (reduced ? 0.65 : 1);
+        pb.angle += pb.rotSpeed * meta.speedMult * (reduced ? 0.65 : 1);
 
         const dist = Math.hypot(p.x - pb.x, p.y - pb.y);
         if (dist < pb.beamLen) {
@@ -358,14 +361,17 @@ export const BoatModal: React.FC<BoatModalProps> = ({
           sidAudio.lockClick();
           setMsg('Sektor 2: Chicago-Kai! Noch dichter an der Küstenwache!');
         } else {
-          const bonusPts = 22 + (bagRef.current.whisky + bagRef.current.cigars) * 2;
+          const wScaled = scaleReward(bagRef.current.whisky, diff);
+          const cScaled = Math.round(bagRef.current.cigars * meta.rewardMult);
+          const rawPts = 22 + (bagRef.current.whisky + bagRef.current.cigars) * 2;
+          const bonusPts = scaleReward(rawPts, diff);
           finish({
             success: true,
-            whiskyWon: bagRef.current.whisky,
-            cigarsWon: bagRef.current.cigars,
+            whiskyWon: wScaled,
+            cigarsWon: cScaled,
             bonusPoints: bonusPts,
             auto: false,
-            summary: `ANLEGESTELLE ERREICHT! +${bagRef.current.whisky} Whisky, +${bagRef.current.cigars} Zigarren, +${bonusPts} Pkt.`,
+            summary: `ANLEGESTELLE ERREICHT (${meta.label} ${meta.rewardPct})! +${wScaled} Whisky, +${cScaled} Zigarren, +${bonusPts} Pkt.`,
           });
           return;
         }
@@ -462,17 +468,18 @@ export const BoatModal: React.FC<BoatModalProps> = ({
 
   const handleAuto = useCallback(() => {
     if (status !== 'playing') return;
-    const chance = hasDriver ? 0.82 : 0.68;
+    const diffBoost = diff === 'easy' ? 0.14 : diff === 'medium' ? 0.06 : 0;
+    const chance = Math.min(0.95, (hasDriver ? 0.82 : 0.68) + diffBoost);
     if (Math.random() < chance) {
-      const wWon = 4 + Math.floor(Math.random() * 4);
-      const cWon = 1 + Math.floor(Math.random() * 3);
+      const wWon = scaleReward(4 + Math.floor(Math.random() * 4), diff);
+      const cWon = Math.round((1 + Math.floor(Math.random() * 3)) * meta.rewardMult);
       finish({
         success: true,
         whiskyWon: wWon,
         cigarsWon: cWon,
-        bonusPoints: 20,
+        bonusPoints: scaleReward(20, diff),
         auto: true,
-        summary: `Auto-Fahrt gelungen! +${wWon} Whisky, +${cWon} Zigarren geschmuggelt.`,
+        summary: `Auto-Fahrt gelungen (${meta.label} ${meta.rewardPct})! +${wWon} Whisky, +${cWon} Zigarren.`,
       });
     } else {
       finish({
@@ -491,7 +498,7 @@ export const BoatModal: React.FC<BoatModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center bg-black/85 p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-lg border-4 border-[#70A4B2] bg-[#0B1528] text-[#F1F5F9] shadow-[8px_8px_0_#000]">
         <div className="flex items-center justify-between border-b-4 border-[#70A4B2] bg-[#162C4E] px-3 py-2">
           <div>

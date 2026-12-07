@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
 import { C64 } from '../game/constants';
 import type { StealthState } from '../game/types';
+import { scaleReward, TASK_DIFFICULTY_META } from './TaskDifficultyModal';
 
 export interface StealthResult {
   reachedVault: boolean;
@@ -82,10 +83,12 @@ export const StealthHeistModal: React.FC<StealthHeistModalProps> = ({
   hasSafecracker,
   onComplete,
 }) => {
+  const diff = stealth.difficulty ?? 'hard';
+  const meta = TASK_DIFFICULTY_META[diff];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [camsDisabled, setCamsDisabled] = useState(false);
   const [gotLoot, setGotLoot] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(48);
+  const [timeLeft, setTimeLeft] = useState(() => Math.round(48 * meta.timeMult));
   const [status, setStatus] = useState<'playing' | 'done'>('playing');
   const [result, setResult] = useState<StealthResult | null>(null);
   const [msg, setMsg] = useState(
@@ -234,14 +237,15 @@ export const StealthHeistModal: React.FC<StealthHeistModalProps> = ({
 
       // Vault door at (9, 1)
       if (Math.hypot(p.x - 9.5 * TILE, p.y - 1.5 * TILE) < 17) {
+        const bonus = flagsRef.current.gotLoot ? scaleReward(350, diff, 10) : 0;
         finish({
           reachedVault: true,
           camsDisabled: flagsRef.current.camsOff,
-          bonusCash: flagsRef.current.gotLoot ? 350 : 0,
+          bonusCash: bonus,
           auto: false,
-          summary: `UNENTDECKT AM TRESOR!${flagsRef.current.camsOff ? ' (Strom aus: Tresor-Bonus aktiv)' : ''}${
-            flagsRef.current.gotLoot ? ' +$350 Extra-Beute' : ''
-          }`,
+          summary: `UNENTDECKT AM TRESOR (${meta.label} ${meta.rewardPct})!${
+            flagsRef.current.camsOff ? ' (Strom aus: Tresor-Bonus)' : ''
+          }${bonus > 0 ? ` +$${bonus} Extra-Beute` : ''}`,
         });
         return;
       }
@@ -255,8 +259,8 @@ export const StealthHeistModal: React.FC<StealthHeistModalProps> = ({
         if (d < 3) {
           g.idx = (g.idx + 1) % g.pts.length;
         } else {
-          g.x += (gx / d) * g.speed * (reduced ? 0.68 : 1);
-          g.y += (gy / d) * g.speed * (reduced ? 0.68 : 1);
+          g.x += (gx / d) * g.speed * meta.speedMult * (reduced ? 0.68 : 1);
+          g.y += (gy / d) * g.speed * meta.speedMult * (reduced ? 0.68 : 1);
           g.angle = Math.atan2(gy, gx);
         }
 
@@ -289,7 +293,7 @@ export const StealthHeistModal: React.FC<StealthHeistModalProps> = ({
       // Cameras (if active)
       if (!flagsRef.current.camsOff) {
         for (const cam of camsRef.current) {
-          cam.phase += cam.speed * (reduced ? 0.65 : 1);
+          cam.phase += cam.speed * meta.speedMult * (reduced ? 0.65 : 1);
           const ang = cam.baseAngle + Math.sin(cam.phase) * cam.sweep;
           const pd = Math.hypot(p.x - cam.x, p.y - cam.y);
           if (pd < 94) {
@@ -440,7 +444,7 @@ export const StealthHeistModal: React.FC<StealthHeistModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center bg-black/88 p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-lg border-4 border-[#9AD284] bg-[#101420] text-[#F1F5F9] shadow-[8px_8px_0_#000]">
         <div className="flex items-center justify-between border-b-4 border-[#9AD284] bg-[#193028] px-3 py-2">
           <div>

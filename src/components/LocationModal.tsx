@@ -52,6 +52,7 @@ interface LocationModalProps {
   onStartPress: (cost: number, baseFake: number) => void;
   onStartBoat: (depositCost: number) => void;
   onStartSniper: (rewardCash: number, rewardPoints: number, fallbackEnemy: CombatEnemy) => void;
+  onStartPubJob: () => void;
   onOpenCasino: () => void;
   onTriggerArrest: (charge: string, baseSentence: number) => void;
 }
@@ -81,6 +82,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onStartPress,
   onStartBoat,
   onStartSniper,
+  onStartPubJob,
   onOpenCasino,
   onTriggerArrest,
 }) => {
@@ -379,12 +381,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain bg-black/80 flex items-start sm:items-center justify-center p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={loc.name}
     >
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col bg-[#0E0E1A] border-2 border-[#706DEB] text-zinc-100">
+      <div className="w-full max-w-2xl max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))] sm:max-h-[90dvh] flex flex-col bg-[#0E0E1A] border-2 border-[#706DEB] text-zinc-100">
         {/* Kopfzeile */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#2E2C9B] border-b-2 border-[#706DEB]">
           <div className="min-w-0">
@@ -1077,7 +1079,19 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#2E2C9B]">
-                <ActionBtn label="Gelegenheitsjob" onClick={() => handlePickpocket('Kneipen-Auftrag')} />
+                <ActionBtn
+                  label={
+                    state.pubJobDoneThisTurn
+                      ? 'Gelegenheitsjob (1×/Zug ✓)'
+                      : 'Gelegenheitsjob (Aufgabe · 1×/Zug)'
+                  }
+                  tone="primary"
+                  disabled={state.pubJobDoneThisTurn}
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    onStartPubJob();
+                  }}
+                />
                 <ActionBtn label="Schutzgeld fordern" tone="warn" onClick={handleExtort} />
                 <ActionBtn
                   label={`Kneipe kaufen (${formatMoney(loc.buyPrice ?? 8500)})`}

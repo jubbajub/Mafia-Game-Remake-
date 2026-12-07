@@ -584,13 +584,43 @@ export function createInitialGameState(config: GameConfig): GameState {
     activeBreakout: null,
     activeSniper: null,
     activeStealth: null,
+    activePubJob: null,
     activeEvent: null,
     activeTurfAttack: null,
     turnSummary: null,
     winnerId: null,
     winReason: null,
     actionsTakenThisTurn: 0,
+    pubJobDoneThisTurn: false,
+    pubJobBag: [],
+    lastPubJobKind: null,
   };
+}
+
+/**
+ * Zieht ein zufälliges Element aus einem fairen Shuffle-Bag, sodass jedes Spiel
+ * innerhalb eines Zyklus genau einmal vorkommt (keine Wiederholung bis alle dran waren)
+ * und beim Neu-Mischen das zuletzt gespielte nicht direkt wieder als erstes folgt.
+ */
+export function drawFromShuffleBag<T>(
+  allItems: readonly T[],
+  currentBag: readonly T[],
+  lastItem: T | null = null
+): { picked: T; nextBag: T[] } {
+  let bag = currentBag.filter((item) => allItems.includes(item));
+  if (bag.length === 0) {
+    bag = [...allItems];
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+    if (lastItem !== null && bag.length > 1 && bag[0] === lastItem) {
+      const swapIdx = 1 + Math.floor(Math.random() * (bag.length - 1));
+      [bag[0], bag[swapIdx]] = [bag[swapIdx], bag[0]];
+    }
+  }
+  const [picked, ...nextBag] = bag;
+  return { picked, nextBag };
 }
 
 export function addLog(
@@ -1366,9 +1396,13 @@ export function normalizeLoadedState(raw: GameState): GameState {
     activeBreakout: null,
     activeSniper: null,
     activeStealth: null,
+    activePubJob: null,
     activeEvent: null,
     activeTurfAttack: null,
     turnSummary: null,
+    pubJobDoneThisTurn: Boolean(raw.pubJobDoneThisTurn),
+    pubJobBag: Array.isArray(raw.pubJobBag) ? raw.pubJobBag : [],
+    lastPubJobKind: raw.lastPubJobKind ?? null,
     phase: 'PLAYING',
   };
   normalized.escalation = computeEscalation(normalized);
@@ -1408,6 +1442,7 @@ export function saveGameToSlot(slot: number, state: GameState): boolean {
       activeBreakout: null,
       activeSniper: null,
       activeStealth: null,
+      activePubJob: null,
       activeEvent: null,
       activeTurfAttack: null,
       turnSummary: null,

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
 import { C64 } from '../game/constants';
 import type { BreakoutState } from '../game/types';
+import { scaleReward, TASK_DIFFICULTY_META } from './TaskDifficultyModal';
 
 export interface BreakoutResult {
   escaped: boolean;
@@ -80,10 +81,12 @@ export const BreakoutModal: React.FC<BreakoutModalProps> = ({
   onCancel,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const diff = breakout.difficulty ?? 'hard';
+  const meta = TASK_DIFFICULTY_META[diff];
   const [hasKey, setHasKey] = useState(false);
   const [gotCash, setGotCash] = useState(false);
   const [hidden, setHidden] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(hasSafecracker ? 64 : 52);
+  const [timeLeft, setTimeLeft] = useState(() => Math.round((hasSafecracker ? 64 : 52) * meta.timeMult));
   const [status, setStatus] = useState<'playing' | 'done'>('playing');
   const [result, setResult] = useState<BreakoutResult | null>(null);
   const [msg, setMsg] = useState(
@@ -183,7 +186,7 @@ export const BreakoutModal: React.FC<BreakoutModalProps> = ({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const pSpeed = 2.05;
-    const gMult = reduced ? 0.7 : 1;
+    const gMult = meta.speedMult * (reduced ? 0.7 : 1);
     const rPad = 9;
 
     const canWalk = (x: number, y: number) =>
@@ -229,12 +232,12 @@ export const BreakoutModal: React.FC<BreakoutModalProps> = ({
       }
       // Vent exit at (9, 1)
       if (stateRef.current.hasKey && Math.hypot(p.x - 9.5 * TILE, p.y - 1.5 * TILE) < 16) {
-        const bonus = stateRef.current.gotCash ? 280 : 0;
+        const bonus = stateRef.current.gotCash ? scaleReward(280, diff, 10) : 0;
         finish({
           escaped: true,
           bonusCash: bonus,
           auto: false,
-          summary: `AUSBRUCH GELUNGEN! Frei in Chicago${bonus > 0 ? ' (+$280 Beute)' : ''}.`,
+          summary: `AUSBRUCH GELUNGEN (${meta.label} ${meta.rewardPct})! Frei in Chicago${bonus > 0 ? ` (+$${bonus} Beute)` : ''}.`,
         });
         return;
       }
@@ -396,7 +399,7 @@ export const BreakoutModal: React.FC<BreakoutModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain flex items-start sm:items-center justify-center bg-black/85 p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4">
       <div className="w-full max-w-lg border-4 border-[#B86962] bg-[#16151E] text-[#F1F5F9] shadow-[8px_8px_0_#000]">
         <div className="flex items-center justify-between border-b-4 border-[#B86962] bg-[#4A2024] px-3 py-2">
           <div>

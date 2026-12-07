@@ -23,12 +23,12 @@ export const DiskModal: React.FC<DiskModalProps> = ({
 }) => {
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain bg-black/85 flex items-start sm:items-center justify-center p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'manual' ? 'Spielanleitung' : '1541 Diskettenlaufwerk'}
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-[#0E0E1A] border-2 border-[#706DEB] text-white font-term">
+      <div className="w-full max-w-xl max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))] sm:max-h-[88dvh] flex flex-col bg-[#0E0E1A] border-2 border-[#706DEB] text-white font-term">
         <div className="px-4 py-3 bg-[#2E2C9B] border-b-2 border-[#706DEB] flex items-center justify-between">
           <span className="font-c64 text-xs text-[#EDF171]">
             {mode === 'manual' ? 'ANLEITUNG · MAFIA 1986' : 'FLOPPY 1541 · DISKETTEN'}

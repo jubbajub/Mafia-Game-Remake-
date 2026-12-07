@@ -14,7 +14,7 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
 }) => {
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain bg-black/85 flex items-start sm:items-center justify-center p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Monatsabrechnung"

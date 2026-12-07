@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
 import { drawTitleSkyline } from '../canvas/pixelArt';
 import { DEFAULT_RIVAL_NAMES, PLAYER_COLORS } from '../game/constants';
+import { APP_VERSION, BUILD_DATE } from '../game/version';
 import type { Difficulty, GameConfig } from '../game/types';
 
 interface TitleScreenProps {
@@ -20,8 +21,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [playerCount, setPlayerCount] = useState(2);
   const [players, setPlayers] = useState<Array<{ name: string; isAI: boolean }>>([
-    { name: 'DON VITO', isAI: false },
-    { name: DEFAULT_RIVAL_NAMES[0], isAI: true },
+    { name: 'Don Andrè', isAI: false },
+    { name: 'Al Sefer', isAI: true },
     { name: DEFAULT_RIVAL_NAMES[1], isAI: true },
     { name: DEFAULT_RIVAL_NAMES[2], isAI: true },
   ]);
@@ -266,6 +267,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="border-t border-[#2E2C9B] pt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-term text-[#7B7B7B] tabular-nums">
+        <span>VERSION v{APP_VERSION}</span>
+        <span>LETZTER BUILD: {BUILD_DATE}</span>
       </div>
     </div>
   );

@@ -31,10 +31,16 @@ import { BoatModal } from './components/BoatModal';
 import { BreakoutModal } from './components/BreakoutModal';
 import { LocationModal } from './components/LocationModal';
 import { PressModal } from './components/PressModal';
+import { PubJobModal } from './components/PubJobModal';
 import { SafeCrackModal } from './components/SafeCrackModal';
 import { ShootoutModal } from './components/ShootoutModal';
 import { SniperModal } from './components/SniperModal';
 import { StealthHeistModal } from './components/StealthHeistModal';
+import {
+  scaleReward,
+  TASK_DIFFICULTY_META,
+  TaskDifficultyModal,
+} from './components/TaskDifficultyModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TurnSummaryOverlay } from './components/TurnSummaryOverlay';
 import {
@@ -46,6 +52,7 @@ import {
   LOCATIONS,
   SPECIALISTS,
 } from './game/constants';
+import { APP_VERSION, BUILD_DATE } from './game/version';
 import {
   addLog,
   advanceContracts,
@@ -53,6 +60,7 @@ import {
   checkVictory,
   createInitialGameState,
   deleteSaveSlot,
+  drawFromShuffleBag,
   executeAITurn,
   findPath,
   formatDate,
@@ -85,6 +93,7 @@ import type {
   HeistPlanState,
   LocationId,
   Player,
+  PubJobKind,
   SaveSlotMeta,
 } from './game/types';
 
@@ -141,6 +150,7 @@ export default function App() {
         s.activeBreakout ||
         s.activeSniper ||
         s.activeStealth ||
+        s.activePubJob ||
         s.activeEvent ||
         s.activeTurfAttack ||
         s.turnSummary
@@ -171,6 +181,7 @@ export default function App() {
         activeBreakout: null,
         activeSniper: null,
         activeStealth: null,
+        activePubJob: null,
         activeCourt: {
           playerId: p.id,
           charge,
@@ -583,6 +594,7 @@ export default function App() {
         activeLocation: null,
         activeCasino: false,
         actionsTakenThisTurn: 0,
+        pubJobDoneThisTurn: false,
       };
 
       const victory = checkVictory(nextState);
@@ -1244,21 +1256,30 @@ export default function App() {
       : null;
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] text-zinc-100 flex flex-col">
+    <div className="min-h-[100dvh] bg-[#0A0A0A] text-zinc-100 flex flex-col">
       {/* 3-Zonen Top Bar */}
       <header className="w-full border-b border-zinc-800 bg-[#0A0A0A]">
         <div className="max-w-[1440px] mx-auto px-4 py-3 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => {
-              sidAudio.keyClick();
-              setGameState(null);
-              setBooted(true);
-            }}
-            className="font-c64 text-xs sm:text-sm text-[#EDF171] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            MAFIA 1986
-          </button>
+          <div className="flex items-baseline gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                sidAudio.keyClick();
+                setGameState(null);
+                setBooted(true);
+              }}
+              className="font-c64 text-xs sm:text-sm text-[#EDF171] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              MAFIA 1986
+            </button>
+            <span
+              title={`Letzter Build: ${BUILD_DATE}`}
+              className="font-term text-[11px] text-zinc-500 whitespace-nowrap tabular-nums"
+            >
+              v{APP_VERSION}
+              <span className="hidden md:inline"> · Build {BUILD_DATE}</span>
+            </span>
+          </div>
 
           <nav className="flex items-center gap-1 sm:gap-3 overflow-x-auto">
             <button
@@ -1317,7 +1338,7 @@ export default function App() {
       </header>
 
       {/* C64 Monitor-Rahmen */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto p-2 sm:p-4 flex flex-col">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-2 pt-2 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-4 sm:pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-6 flex flex-col">
         <div className="relative bg-[#141418] border border-zinc-800 p-2 sm:p-3 flex-1 flex flex-col">
           {crtOn && (
             <div
@@ -1882,6 +1903,24 @@ export default function App() {
                 : p
             )
           }
+          onStartPubJob={() => {
+            const allKinds: readonly PubJobKind[] = ['pour', 'password', 'count'];
+            setGameState((p) => {
+              if (!p || p.pubJobDoneThisTurn) return p;
+              const { picked, nextBag } = drawFromShuffleBag(
+                allKinds,
+                p.pubJobBag,
+                p.lastPubJobKind
+              );
+              return {
+                ...p,
+                activeLocation: null,
+                activePubJob: { kind: picked },
+                pubJobBag: nextBag,
+                lastPubJobKind: picked,
+              };
+            });
+          }}
           onOpenCasino={() =>
             setGameState((p) => (p ? { ...p, activeLocation: null, activeCasino: true } : p))
           }
@@ -1889,7 +1928,21 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activePress && activePlayer && (
+      {gameState && gameState.activePress && activePlayer && !gameState.activePress.difficulty && (
+        <TaskDifficultyModal
+          title="Blüten-Presse 1930"
+          subtitle="Halte Tinte, Hitze & Platte über 3 Bögen in der Zielzone."
+          rewardPreview={`100%-Basis: ${formatMoney(gameState.activePress.baseFake)} Falschgeld (Einsatz: ${formatMoney(gameState.activePress.cost)})`}
+          onCancel={() => setGameState((p) => (p ? { ...p, activePress: null } : p))}
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activePress ? { ...p, activePress: { ...p.activePress, difficulty } } : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activePress && gameState.activePress.difficulty && activePlayer && (
         <PressModal
           press={gameState.activePress}
           hasAccountant={hasSpecialist(activePlayer, 'accountant')}
@@ -1911,7 +1964,8 @@ export default function App() {
               p.fakeCash = totalFake;
               p.fakeCashQuality = Math.max(50, Math.min(95, weightedQuality));
               p.wanted = Math.min(100, p.wanted + 8);
-              p.points += res.grade === 'A' ? 75 : res.grade === 'B' ? 55 : 35;
+              const rawPts = res.grade === 'A' ? 75 : res.grade === 'B' ? 55 : 35;
+              p.points += scaleReward(rawPts, pr.difficulty ?? 'hard');
               const next: GameState = {
                 ...prev,
                 activePress: null,
@@ -1929,7 +1983,21 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeBoat && activePlayer && (
+      {gameState && gameState.activeBoat && activePlayer && !gameState.activeBoat.difficulty && (
+        <TaskDifficultyModal
+          title="Lake Michigan Schmuggel"
+          subtitle="Schleich in 2 Sektoren an Suchscheinwerfern der Küstenwache vorbei."
+          rewardPreview={`Boot-Gebühr: ${formatMoney(gameState.activeBoat.depositCost)} · Ertrag (Whisky/Zigarren/Pkt.) skaliert`}
+          onCancel={() => setGameState((p) => (p ? { ...p, activeBoat: null } : p))}
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activeBoat ? { ...p, activeBoat: { ...p.activeBoat, difficulty } } : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activeBoat && gameState.activeBoat.difficulty && activePlayer && (
         <BoatModal
           boat={gameState.activeBoat}
           hasDriver={hasSpecialist(activePlayer, 'driver')}
@@ -1990,7 +2058,23 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeBreakout && activePlayer && (
+      {gameState && gameState.activeBreakout && activePlayer && !gameState.activeBreakout.difficulty && (
+        <TaskDifficultyModal
+          title="Joliet Breakout"
+          subtitle="Hol den Schlüssel (K) und entkomme durch den Lüftungsschacht (V)."
+          rewardPreview="100%-Ertrag: +160 Pkt. & bis zu $280 Wächter-Kasse"
+          onCancel={() => setGameState((p) => (p ? { ...p, activeBreakout: null } : p))}
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activeBreakout
+                ? { ...p, activeBreakout: { ...p.activeBreakout, difficulty } }
+                : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activeBreakout && gameState.activeBreakout.difficulty && activePlayer && (
         <BreakoutModal
           breakout={gameState.activeBreakout}
           hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
@@ -2003,7 +2087,8 @@ export default function App() {
                 p.jailTurns = 0;
                 p.movesLeft = 2;
                 p.wanted = Math.min(100, p.wanted + 25);
-                p.points += 160;
+                const breakPts = scaleReward(160, prev.activeBreakout?.difficulty ?? 'hard');
+                p.points += breakPts;
                 p.cash += res.bonusCash;
                 const next: GameState = {
                   ...prev,
@@ -2014,7 +2099,7 @@ export default function App() {
                 };
                 return addLog(
                   next,
-                  `JOLIET BREAKOUT: ${p.name} bricht aus! (+160 Pkt.${
+                  `JOLIET BREAKOUT: ${p.name} bricht aus! (+${breakPts} Pkt.${
                     res.bonusCash > 0 ? `, +${formatMoney(res.bonusCash)}` : ''
                   })`,
                   'good'
@@ -2034,7 +2119,31 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeSniper && activePlayer && (
+      {gameState && gameState.activeSniper && activePlayer && !gameState.activeSniper.difficulty && (
+        <TaskDifficultyModal
+          title="Rathaus-Attentat"
+          subtitle="Schalte den Bürgermeister mit dem Scharfschützengewehr aus."
+          rewardPreview={`100%-Prämie: ${formatMoney(gameState.activeSniper.rewardCash)} & +${gameState.activeSniper.rewardPoints} Pkt.`}
+          onCancel={() => setGameState((p) => (p ? { ...p, activeSniper: null } : p))}
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activeSniper
+                ? {
+                    ...p,
+                    activeSniper: {
+                      ...p.activeSniper,
+                      difficulty,
+                      rewardCash: scaleReward(p.activeSniper.rewardCash, difficulty, 10),
+                      rewardPoints: scaleReward(p.activeSniper.rewardPoints, difficulty),
+                    },
+                  }
+                : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activeSniper && gameState.activeSniper.difficulty && activePlayer && (
         <SniperModal
           sniper={gameState.activeSniper}
           hasArmory={activePlayer.upgrades.includes('armory')}
@@ -2111,7 +2220,22 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeStealth && activePlayer && (
+      {gameState && gameState.activeStealth && activePlayer && !gameState.activeStealth.difficulty && (
+        <TaskDifficultyModal
+          title={`Schleich-Einbruch: ${gameState.activeStealth.title}`}
+          subtitle="Weiche Wachen & Kameras aus und erreiche die Tresortür (T)."
+          rewardPreview="100%-Extra-Beute: bis zu $350 Handkasse + Stromkasten-Bonus"
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activeStealth
+                ? { ...p, activeStealth: { ...p.activeStealth, difficulty } }
+                : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activeStealth && gameState.activeStealth.difficulty && activePlayer && (
         <StealthHeistModal
           stealth={gameState.activeStealth}
           hasScanner={activePlayer.upgrades.includes('scanner')}
@@ -2154,6 +2278,88 @@ export default function App() {
         />
       )}
 
+      {gameState && gameState.activePubJob && activePlayer && !gameState.activePubJob.difficulty && (
+        <TaskDifficultyModal
+          title={
+            gameState.activePubJob.kind === 'pour'
+              ? 'Kneipen-Job: Whisky zapfen'
+              : gameState.activePubJob.kind === 'password'
+              ? 'Kneipen-Job: Türsteher-Code'
+              : 'Kneipen-Job: Kassensturz'
+          }
+          subtitle="Zufällig ohne Wiederholung gezogen (alle 3 Jobs kommen gleich oft dran)."
+          rewardPreview="100%-Lohn: bis zu $340 & +70 Pkt. · max. 1× pro Zug"
+          onCancel={() =>
+            setGameState((p) =>
+              p && p.activePubJob
+                ? {
+                    ...p,
+                    activePubJob: null,
+                    activeLocation: 'pub_angel',
+                    // Zurück nach vorn in den Shuffle-Bag, damit Abbruch kein Spiel überspringt
+                    pubJobBag: [p.activePubJob.kind, ...p.pubJobBag],
+                  }
+                : p
+            )
+          }
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activePubJob
+                ? { ...p, activePubJob: { ...p.activePubJob, difficulty } }
+                : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activePubJob && gameState.activePubJob.difficulty && activePlayer && (
+        <PubJobModal
+          kind={gameState.activePubJob.kind}
+          difficulty={gameState.activePubJob.difficulty}
+          onCancel={() =>
+            setGameState((p) =>
+              p && p.activePubJob
+                ? {
+                    ...p,
+                    activePubJob: null,
+                    activeLocation: 'pub_angel',
+                    pubJobBag: [p.activePubJob.kind, ...p.pubJobBag],
+                  }
+                : p
+            )
+          }
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev) return prev;
+              let p = { ...prev.players[prev.currentPlayerIndex] };
+              p.cash += res.cashEarned;
+              p.points += res.pointsEarned;
+              p.wanted = Math.min(100, p.wanted + res.wantedGain);
+              if (res.success) {
+                p.crimesCommitted += 1;
+                const c1 = advanceContracts(p, { type: 'earn_cash', amount: res.cashEarned });
+                const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
+                if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+                p = c2.player;
+              }
+              const next: GameState = {
+                ...prev,
+                activePubJob: null,
+                pubJobDoneThisTurn: true,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              return addLog(
+                next,
+                `KNEIPEN-JOB (${p.name}): ${res.summary}`,
+                res.success ? 'good' : 'warn'
+              );
+            });
+          }}
+        />
+      )}
+
       {gameState && gameState.activeHeistPlan && activePlayer && (
         <HeistPlannerModal
           plan={gameState.activeHeistPlan}
@@ -2166,7 +2372,33 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeSafeCrack && activePlayer && (
+      {gameState && gameState.activeSafeCrack && activePlayer && !gameState.activeSafeCrack.difficulty && (
+        <TaskDifficultyModal
+          title={`Tresor knacken: ${gameState.activeSafeCrack.title}`}
+          subtitle="Raste den Zeiger in allen Stufen präzise in der gelben Zone ein."
+          rewardPreview={`100%-Beute: ${formatMoney(gameState.activeSafeCrack.lootCash)} & +${gameState.activeSafeCrack.rewardPoints} Pkt.`}
+          onSelect={(difficulty) =>
+            setGameState((p) => {
+              if (!p || !p.activeSafeCrack) return p;
+              const m = TASK_DIFFICULTY_META[difficulty];
+              const sc = p.activeSafeCrack;
+              return {
+                ...p,
+                activeSafeCrack: {
+                  ...sc,
+                  difficulty,
+                  zoneWidth: Math.round(sc.zoneWidth * m.zoneMult),
+                  speed: Number((sc.speed * m.speedMult).toFixed(2)),
+                  lootCash: scaleReward(sc.lootCash, difficulty, 10),
+                  rewardPoints: scaleReward(sc.rewardPoints, difficulty),
+                },
+              };
+            })
+          }
+        />
+      )}
+
+      {gameState && gameState.activeSafeCrack && gameState.activeSafeCrack.difficulty && activePlayer && (
         <SafeCrackModal
           safe={gameState.activeSafeCrack}
           hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
@@ -2228,7 +2460,23 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeHotwire && activePlayer && (
+      {gameState && gameState.activeHotwire && activePlayer && !gameState.activeHotwire.difficulty && (
+        <TaskDifficultyModal
+          title={`Auto kurzschließen: ${gameState.activeHotwire.carName}`}
+          subtitle="Merke dir die Kabel-Reihenfolge und starte den Wagen lautlos."
+          rewardPreview="100%-Respekt: +120 Pkt. · Leicht = kürzere Sequenz & 3 Versuche"
+          onCancel={() => setGameState((p) => (p ? { ...p, activeHotwire: null } : p))}
+          onSelect={(difficulty) =>
+            setGameState((p) =>
+              p && p.activeHotwire
+                ? { ...p, activeHotwire: { ...p.activeHotwire, difficulty } }
+                : p
+            )
+          }
+        />
+      )}
+
+      {gameState && gameState.activeHotwire && gameState.activeHotwire.difficulty && activePlayer && (
         <HotwireModal
           hotwire={gameState.activeHotwire}
           onSuccess={() => {
@@ -2238,11 +2486,12 @@ export default function App() {
               const p = prev.players[prev.currentPlayerIndex];
               if (hw.approach === 'bribe') {
                 // Mit Bestechung direkt sicher ohne Chase!
+                const pts = scaleReward(120, hw.difficulty ?? 'hard');
                 const updated: Player = {
                   ...p,
                   carId: hw.carId,
                   carCondition: randInt(72, 95),
-                  points: p.points + 120,
+                  points: p.points + pts,
                   wanted: Math.min(100, p.wanted + 8),
                   crimesCommitted: p.crimesCommitted + 1,
                 };
@@ -2280,7 +2529,33 @@ export default function App() {
         />
       )}
 
-      {gameState && gameState.activeChase && activePlayer && (
+      {gameState && gameState.activeChase && activePlayer && !gameState.activeChase.difficulty && (
+        <TaskDifficultyModal
+          title={`Fluchtjagd: ${gameState.activeChase.reason}`}
+          subtitle="Weiche Polizeiwagen & Straßensperren auf 3 Spuren aus."
+          rewardPreview={`100%-Beute: ${formatMoney(gameState.activeChase.pendingCash)} & +${gameState.activeChase.pendingPoints} Pkt.`}
+          onSelect={(difficulty) =>
+            setGameState((p) => {
+              if (!p || !p.activeChase) return p;
+              const m = TASK_DIFFICULTY_META[difficulty];
+              const ch = p.activeChase;
+              return {
+                ...p,
+                activeChase: {
+                  ...ch,
+                  difficulty,
+                  speedMult: Number((ch.speedMult * m.speedMult).toFixed(2)),
+                  shields: difficulty === 'easy' ? ch.shields + 1 : ch.shields,
+                  pendingCash: scaleReward(ch.pendingCash, difficulty, 10),
+                  pendingPoints: scaleReward(ch.pendingPoints, difficulty),
+                },
+              };
+            })
+          }
+        />
+      )}
+
+      {gameState && gameState.activeChase && gameState.activeChase.difficulty && activePlayer && (
         <ChaseModal
           chase={gameState.activeChase}
           playerColor={activePlayer.color}

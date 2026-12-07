@@ -7,6 +7,10 @@ export type GamePhase =
 
 export type Difficulty = 'normal' | 'hard';
 
+export type TaskDifficulty = 'easy' | 'medium' | 'hard';
+
+export type PubJobKind = 'pour' | 'password' | 'count';
+
 export type LocationId =
   | 'bank'
   | 'loanshark'
@@ -310,6 +314,7 @@ export interface SafeCrackState {
   rewardPoints: number;
   wantedGain: number;
   fallbackEnemy: CombatEnemy;
+  difficulty?: TaskDifficulty;
 }
 
 export interface ChaseState {
@@ -321,31 +326,37 @@ export interface ChaseState {
   pendingPoints: number;
   pendingTag?: 'bank' | 'jeweler' | 'train' | 'armored' | 'car_theft';
   stolenCarId?: string;
+  difficulty?: TaskDifficulty;
 }
 
 export interface HotwireState {
   carId: string;
   carName: string;
   approach: HeistApproach;
+  difficulty?: TaskDifficulty;
 }
 
 export interface PressState {
   cost: number;
   baseFake: number;
+  difficulty?: TaskDifficulty;
 }
 
 export interface BoatState {
   depositCost: number;
+  difficulty?: TaskDifficulty;
 }
 
 export interface BreakoutState {
   jailTurns: number;
+  difficulty?: TaskDifficulty;
 }
 
 export interface SniperState {
   rewardCash: number;
   rewardPoints: number;
   fallbackEnemy: CombatEnemy;
+  difficulty?: TaskDifficulty;
 }
 
 export interface StealthState {
@@ -353,6 +364,7 @@ export interface StealthState {
   title: string;
   nextSafe: SafeCrackState;
   fallbackEnemy: CombatEnemy;
+  difficulty?: TaskDifficulty;
 }
 
 export interface EventChoice {
@@ -452,12 +464,16 @@ export interface GameState {
   activeBreakout: BreakoutState | null;
   activeSniper: SniperState | null;
   activeStealth: StealthState | null;
+  activePubJob: { kind: PubJobKind; difficulty?: TaskDifficulty } | null;
   activeEvent: RandomEventState | null;
   activeTurfAttack: TurfAttackState | null;
   turnSummary: TurnSummaryData | null;
   winnerId: number | null;
   winReason: string | null;
   actionsTakenThisTurn: number;
+  pubJobDoneThisTurn: boolean;
+  pubJobBag: PubJobKind[];
+  lastPubJobKind: PubJobKind | null;
 }
 
 export interface SaveSlotMeta {
