@@ -49,6 +49,9 @@ interface LocationModalProps {
   ) => void;
   onStartCombat: (enemy: CombatEnemy) => void;
   onStartHeistPlan: (plan: HeistPlanState) => void;
+  onStartPress: (cost: number, baseFake: number) => void;
+  onStartBoat: (depositCost: number) => void;
+  onStartSniper: (rewardCash: number, rewardPoints: number, fallbackEnemy: CombatEnemy) => void;
   onOpenCasino: () => void;
   onTriggerArrest: (charge: string, baseSentence: number) => void;
 }
@@ -75,6 +78,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onUpdatePlayer,
   onStartCombat,
   onStartHeistPlan,
+  onStartPress,
+  onStartBoat,
+  onStartSniper,
   onOpenCasino,
   onTriggerArrest,
 }) => {
@@ -1082,6 +1088,26 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             </>
           )}
 
+          {/* === HAFEN-DESTILLE: SCHMUGGEL-BOOT === */}
+          {locationId === 'harbor_bar' && (
+            <div className="flex flex-col gap-2">
+              <div className="bg-black border border-[#4A4A4A] p-3 text-xs text-[#75CEC8]">
+                <strong className="text-[#EDF171]">LAKE MICHIGAN NACHTFAHRT:</strong> Schleich mit dem
+                Motorboot an Suchscheinwerfern der Küstenwache vorbei und hole Whisky &amp; Zigarren
+                direkt aus Kanada! (Auch mit Auto-Wertung spielbar)
+              </div>
+              <ActionBtn
+                label="SCHMUGGEL-BOOT STARTEN (Gebühr: $220 · Minispiel)"
+                tone="primary"
+                disabled={player.cash < 220}
+                onClick={() => {
+                  sidAudio.keyClick();
+                  onStartBoat(220);
+                }}
+              />
+            </div>
+          )}
+
           {/* === BAHNHOF (UNION STATION) === */}
           {locationId === 'station' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1168,7 +1194,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'forger' && (
             <>
               <div className="bg-black border border-[#4A4A4A] p-3 text-xs text-[#B2B2B2]">
-                Falschgeld-Blüten zum Drittelpreis — wasche sie danach in den{' '}
+                Falschgeld-Druckerei (aktuelle Qualität:{' '}
+                <strong className="text-[#EDF171]">{player.fakeCashQuality ?? 72}%</strong>) — starte
+                die 8-Bit Presse für bis zu <strong className="text-[#A9FF9F]">+45% Bonus</strong>{' '}
+                &amp; bessere Wasch-Chancen in den{' '}
                 <strong className="text-white">Maxwell St. Läden</strong>!
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1179,22 +1208,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 ].map((pack) => (
                   <ActionBtn
                     key={pack.cost}
-                    label={`${formatMoney(pack.fake)} für ${formatMoney(pack.cost)}`}
+                    label={`Drucken: ${formatMoney(pack.fake)} (${formatMoney(pack.cost)})`}
                     disabled={player.cash < pack.cost}
+                    tone="primary"
                     onClick={() => {
-                      sidAudio.cash();
-                      onUpdatePlayer(
-                        (p) => ({
-                          ...p,
-                          cash: p.cash - pack.cost,
-                          fakeCash: p.fakeCash + pack.fake,
-                          wanted: Math.min(100, p.wanted + 8),
-                          points: p.points + 35,
-                        }),
-                        `${player.name} besorgt ${formatMoney(pack.fake)} Blüten.`,
-                        'warn'
-                      );
-                      showMsg(`${formatMoney(pack.fake)} Blüten eingesteckt!`, 'good');
+                      sidAudio.keyClick();
+                      onStartPress(pack.cost, pack.fake);
                     }}
                   />
                 ))}
@@ -1206,7 +1225,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locationId === 'casino' && (
             <div className="flex flex-col gap-2">
               <ActionBtn
-                label="SPIELSAAL BETRETEN (Roulette, Automat & 17 & 4)"
+                label="SPIELSAAL BETRETEN (Roulette, Automat, 17 & 4, POKER)"
                 tone="primary"
                 onClick={() => {
                   sidAudio.enterBuilding();
@@ -1309,12 +1328,18 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                 onClick={handleExtort}
               />
               <ActionBtn
-                label={`Blüten waschen (${formatMoney(player.fakeCash)} · ${hasAccountant ? '90% Buchhalter!' : '72%'})`}
+                label={`Blüten waschen (${formatMoney(player.fakeCash)} · ${Math.min(
+                  96,
+                  Math.round((player.fakeCashQuality ?? 72) + (hasAccountant ? 14 : 0))
+                )}% Chance)`}
                 disabled={player.fakeCash <= 0}
                 tone="primary"
                 onClick={() => {
                   const batch = Math.min(player.fakeCash, 900);
-                  const chance = hasAccountant ? 0.9 : 0.72;
+                  const chance = Math.min(
+                    0.96,
+                    ((player.fakeCashQuality ?? 72) + (hasAccountant ? 14 : 0)) / 100
+                  );
                   if (Math.random() < chance) {
                     const clean = Math.round(batch * 0.8);
                     sidAudio.cash();
@@ -1498,35 +1523,66 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   </span>
                 </div>
               </div>
-              <ActionBtn
-                label={
-                  player.eliminatedMayor
-                    ? 'BÜRGERMEISTER AUSGESCHALTET ✓'
-                    : 'ATTENTAT AUF DEN BÜRGERMEISTER (ab Rang Pate!)'
-                }
-                tone="danger"
-                disabled={player.eliminatedMayor}
-                onClick={() => {
-                  if (rank.level < 7) {
-                    sidAudio.error();
-                    showMsg('Erst ab Rang „Pate“ (4.000 Pkt.) möglich!', 'bad');
-                    return;
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <ActionBtn
+                  label={
+                    player.eliminatedMayor
+                      ? 'BÜRGERMEISTER AUSGESCHALTET ✓'
+                      : 'SCHARFSCHÜTZEN-ATTENTAT (Minispiel · ab Pate)'
                   }
-                  sidAudio.siren();
-                  onStartCombat({
-                    name: 'Bürgermeister & Leibgarde',
-                    type: 'mayor',
-                    hp: state.difficulty === 'hard' ? 240 : 195,
-                    maxHp: state.difficulty === 'hard' ? 240 : 195,
-                    power: state.difficulty === 'hard' ? 52 : 42,
-                    count: 5,
-                    rewardCash: 7500,
-                    rewardPoints: 1800,
-                    wantedGain: 50,
-                    onWinAction: 'mayor_hit',
-                  });
-                }}
-              />
+                  tone="primary"
+                  disabled={player.eliminatedMayor}
+                  onClick={() => {
+                    if (rank.level < 7) {
+                      sidAudio.error();
+                      showMsg('Erst ab Rang „Pate“ (4.000 Pkt.) möglich!', 'bad');
+                      return;
+                    }
+                    sidAudio.keyClick();
+                    onStartSniper(7500, 1800, {
+                      name: 'Bürgermeister & Leibgarde',
+                      type: 'mayor',
+                      hp: state.difficulty === 'hard' ? 240 : 195,
+                      maxHp: state.difficulty === 'hard' ? 240 : 195,
+                      power: state.difficulty === 'hard' ? 52 : 42,
+                      count: 5,
+                      rewardCash: 7500,
+                      rewardPoints: 1800,
+                      wantedGain: 50,
+                      onWinAction: 'mayor_hit',
+                    });
+                  }}
+                />
+                <ActionBtn
+                  label={
+                    player.eliminatedMayor
+                      ? 'ERLEDIGT ✓'
+                      : 'FRONTAL-ANGRIFF (Schießerei · ab Pate)'
+                  }
+                  tone="danger"
+                  disabled={player.eliminatedMayor}
+                  onClick={() => {
+                    if (rank.level < 7) {
+                      sidAudio.error();
+                      showMsg('Erst ab Rang „Pate“ (4.000 Pkt.) möglich!', 'bad');
+                      return;
+                    }
+                    sidAudio.siren();
+                    onStartCombat({
+                      name: 'Bürgermeister & Leibgarde',
+                      type: 'mayor',
+                      hp: state.difficulty === 'hard' ? 240 : 195,
+                      maxHp: state.difficulty === 'hard' ? 240 : 195,
+                      power: state.difficulty === 'hard' ? 52 : 42,
+                      count: 5,
+                      rewardCash: 7500,
+                      rewardPoints: 1800,
+                      wantedGain: 50,
+                      onWinAction: 'mayor_hit',
+                    });
+                  }}
+                />
+              </div>
             </>
           )}
         </div>

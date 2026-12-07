@@ -39,5 +39,13 @@
   - **Eskalation & Save-Migration:** 4-stufige Eskalationskurve inkl. temporärer Polizei-Straßensperre auf der Karte; automatische Migration älterer `localStorage`-Diskettenstände.
   - **Audio:** 7 neue 8-Bit SID-SFX (Schloss-Klick, Tresor-Öffnung, Funken, Alarm, Crash, Karten-Ausgabe, Auftrags-Fanfare).
 
-
-
+## [2026-12-06] 6 neue komplexe 8-Bit Minispiele (+ Auto-Wertung)
+- **Anfrage:** Noch mehr und komplexere Minispiele (30–60 Sek., mehrere Phasen, spielbar plus optionale Schnell-Auto-Wertung).
+- **Umsetzung:**
+  - **Falschgeld-Druckerei (`PressModal.tsx` bei Blüten-Ede):** 3 driftende Regler (*Tinte*, *Hitze*, *Platte*), 8-Bit-Presse-Canvas, Überhitzungs-Stau, 3 Bögen mit Note A–D (bis +45% Falschgeld & `fakeCashQuality` 56–94%, direkt wirksam beim Waschen in den Maxwell St. Läden), Buchhalter-Synergie & Auto-Wertung.
+  - **Schmuggel-Boot (`BoatModal.tsx` bei Hafen-Destille):** 2-Sektoren Lake-Michigan Top-Down-Stealth-Canvas mit Riffen, Küstenwache-Suchscheinwerfern, Whisky-/Zigarren-Bonuskisten, `MOTOR AUS`-Tarnmodus, Fluchtfahrer-Bonus & Auto-Wertung.
+  - **Gefängnis-Ausbruch „Joliet Breakout“ (`BreakoutModal.tsx`):** 11×8 Wächter-Labyrinth in 2 Phasen (Schlüssel `K` + optionale Kasse `$` → Lüftungsschacht `V`), Sichtkegel mit Line-of-Sight, dunkle Versteck-Nischen `A`, Safeknacker-Bonus & Auto-Wertung (42%/52%).
+  - **Texas Hold’em Poker (`PokerTab.tsx` im Grand Casino):** 4. Casino-Tab gegen Al Capone & Bugsy Moran, eigener 5-aus-7-Hand-Evaluator (High Card bis Straight Flush ohne externe Abhängigkeiten), Blinds, Flop/Turn/River, Consigliere-Bluff-Hinweis & Auto-Hand.
+  - **Scharfschützen-Attentat (`SniperModal.tsx` im Rathaus):** Zielfernrohr-Canvas mit Herzschlag-Schwankung, Seitenwind (mph + Vorhalt), `ATEM HALTEN`, 2 Bodyguards, 2 Schüsse, Waffenlager-Bonus, Auto-Wertung & direkte Verfolgungsjagd bei Treffer.
+  - **Schleich-Einbruch (`StealthHeistModal.tsx` vor Tresor):** Grundriss-Vorstufe für leise Überfälle (Bank, Juwelier, Postzug) mit Wachen, Kameras, optionalem Stromkasten `B` (schaltet Kameras aus & erleichtert `SafeCrackModal`), Bonuskasse `$`, Funkscanner-Routenanzeige & Auto-Wertung.
+  - **Engine & Audio:** Rückwärtskompatible Save-Migration (`fakeCashQuality`, aktive Minispiel-Felder) in `src/game/engine.ts` sowie 6 neue SID-SFX (`pressStamp`, `sonarPing`, `chipClink`, `heartbeat`, `sniperShot`, `powerDown`) in `src/audio/sidAudio.ts`.

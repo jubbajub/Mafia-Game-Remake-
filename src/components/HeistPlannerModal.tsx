@@ -87,12 +87,12 @@ export const HeistPlannerModal: React.FC<HeistPlannerModalProps> = ({
               className="w-full text-left p-3.5 bg-[#121226] hover:bg-[#2E2C9B] border-2 border-[#75CEC8] cursor-pointer transition-colors"
             >
               <div className="font-c64 text-[11px] text-[#75CEC8]">
-                1. LEISE &amp; PRÄZISE ({isCar ? 'KURZSCHLIESSEN' : 'TRESOR-MINISPIEL'})
+                1. LEISE &amp; PRÄZISE ({isCar ? 'KURZSCHLIESSEN' : 'SCHLEICH-EINBRUCH → TRESOR'})
               </div>
               <div className="text-xs text-[#D4D4D8] mt-1">
                 {isCar
                   ? '4-Kabel-Sequenz merken & lautlos starten. Weniger Fahndung.'
-                  : 'Knacke das 8-Bit Zahlenschloss lautlos. Kein Kampf bei Erfolg! Bei Alarm startet die Schießerei.'}
+                  : 'Weiche Wachen & Kameras aus (Stromkasten optional!), knacke dann den Tresor. Bei Alarm: Schießerei.'}
               </div>
             </button>
           )}

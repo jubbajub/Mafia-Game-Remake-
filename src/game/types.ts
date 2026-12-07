@@ -165,6 +165,7 @@ export interface Player {
   movesLeft: number;
   cash: number;
   fakeCash: number;
+  fakeCashQuality: number; // 50..95 beeinflusst Wasch-Erfolg
   bankBalance: number;
   loanAmount: number;
   loanRoundsLeft: number;
@@ -328,6 +329,32 @@ export interface HotwireState {
   approach: HeistApproach;
 }
 
+export interface PressState {
+  cost: number;
+  baseFake: number;
+}
+
+export interface BoatState {
+  depositCost: number;
+}
+
+export interface BreakoutState {
+  jailTurns: number;
+}
+
+export interface SniperState {
+  rewardCash: number;
+  rewardPoints: number;
+  fallbackEnemy: CombatEnemy;
+}
+
+export interface StealthState {
+  target: 'bank' | 'jeweler' | 'train';
+  title: string;
+  nextSafe: SafeCrackState;
+  fallbackEnemy: CombatEnemy;
+}
+
 export interface EventChoice {
   id: string;
   label: string;
@@ -420,6 +447,11 @@ export interface GameState {
   activeSafeCrack: SafeCrackState | null;
   activeChase: ChaseState | null;
   activeHotwire: HotwireState | null;
+  activePress: PressState | null;
+  activeBoat: BoatState | null;
+  activeBreakout: BreakoutState | null;
+  activeSniper: SniperState | null;
+  activeStealth: StealthState | null;
   activeEvent: RandomEventState | null;
   activeTurfAttack: TurfAttackState | null;
   turnSummary: TurnSummaryData | null;

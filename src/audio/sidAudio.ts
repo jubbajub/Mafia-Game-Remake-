@@ -272,6 +272,40 @@ class SidAudioEngine {
     });
   }
 
+  public pressStamp() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.11, 0.14, 0, 520);
+    this.playTone(115, 0.09, 'square', 0.08, 0, 55);
+  }
+
+  public sonarPing() {
+    if (!this.sfxEnabled) return;
+    this.playTone(1046, 0.14, 'triangle', 0.055, 0, 1020);
+  }
+
+  public chipClink() {
+    if (!this.sfxEnabled) return;
+    this.playTone(1760, 0.03, 'triangle', 0.05, 0);
+    this.playTone(2093, 0.04, 'triangle', 0.04, 0.03);
+  }
+
+  public heartbeat() {
+    if (!this.sfxEnabled) return;
+    this.playTone(68, 0.08, 'triangle', 0.09, 0, 44);
+    this.playTone(62, 0.07, 'triangle', 0.06, 0.12, 40);
+  }
+
+  public sniperShot() {
+    if (!this.sfxEnabled) return;
+    this.playNoise(0.28, 0.24, 0, 2800);
+    this.playTone(320, 0.18, 'sawtooth', 0.11, 0, 38);
+  }
+
+  public powerDown() {
+    if (!this.sfxEnabled) return;
+    this.playTone(440, 0.26, 'sawtooth', 0.07, 0, 62);
+  }
+
   // --- 3-stimmige 1920er-Chicago-Noir SID-Chiptune (c-Moll) ---
   public startTheme() {
     if (this.musicTimer !== null) return;

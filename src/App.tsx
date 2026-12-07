@@ -27,9 +27,14 @@ import { EventModal, TurfAttackModal } from './components/EventModal';
 import { GameOverScreen } from './components/GameOverScreen';
 import { HeistPlannerModal } from './components/HeistPlannerModal';
 import { HotwireModal } from './components/HotwireModal';
+import { BoatModal } from './components/BoatModal';
+import { BreakoutModal } from './components/BreakoutModal';
 import { LocationModal } from './components/LocationModal';
+import { PressModal } from './components/PressModal';
 import { SafeCrackModal } from './components/SafeCrackModal';
 import { ShootoutModal } from './components/ShootoutModal';
+import { SniperModal } from './components/SniperModal';
+import { StealthHeistModal } from './components/StealthHeistModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TurnSummaryOverlay } from './components/TurnSummaryOverlay';
 import {
@@ -131,6 +136,11 @@ export default function App() {
         s.activeSafeCrack ||
         s.activeChase ||
         s.activeHotwire ||
+        s.activePress ||
+        s.activeBoat ||
+        s.activeBreakout ||
+        s.activeSniper ||
+        s.activeStealth ||
         s.activeEvent ||
         s.activeTurfAttack ||
         s.turnSummary
@@ -156,6 +166,11 @@ export default function App() {
         activeSafeCrack: null,
         activeChase: null,
         activeHotwire: null,
+        activePress: null,
+        activeBoat: null,
+        activeBreakout: null,
+        activeSniper: null,
+        activeStealth: null,
         activeCourt: {
           playerId: p.id,
           charge,
@@ -320,32 +335,49 @@ export default function App() {
         train: 'train_heist',
       } as const;
 
+      const nextSafe = {
+        target: plan.target,
+        title: plan.title.split('—')[0].trim(),
+        stages,
+        zoneWidth,
+        speed,
+        lootCash: Math.round(rawLoot * safeBonus),
+        rewardPoints: plan.rewardPoints,
+        wantedGain: Math.round(plan.wantedGain * (isBribe ? 0.45 : 0.65)),
+        fallbackEnemy: {
+          name: 'Alarmierte Wachen',
+          type: plan.target === 'bank' ? ('police' as const) : ('guard' as const),
+          hp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
+          maxHp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
+          power: Math.round(plan.enemyPower * (isBribe ? 0.75 : 1)),
+          count: 3,
+          rewardCash: Math.round(rawLoot * safeBonus),
+          rewardPoints: plan.rewardPoints,
+          wantedGain: plan.wantedGain,
+          triggerChaseOnWin: true,
+          onWinAction: actionMap[plan.target],
+        },
+      };
+
+      // Bestechung -> direkt zum Tresor; Leise -> zuerst Schleich-Einbruch!
+      if (isBribe) {
+        return {
+          ...prev,
+          players: nextPlayers,
+          activeHeistPlan: null,
+          activeSafeCrack: nextSafe,
+        };
+      }
+
       return {
         ...prev,
         players: nextPlayers,
         activeHeistPlan: null,
-        activeSafeCrack: {
+        activeStealth: {
           target: plan.target,
           title: plan.title.split('—')[0].trim(),
-          stages,
-          zoneWidth,
-          speed,
-          lootCash: Math.round(rawLoot * safeBonus),
-          rewardPoints: plan.rewardPoints,
-          wantedGain: Math.round(plan.wantedGain * (isBribe ? 0.45 : 0.65)),
-          fallbackEnemy: {
-            name: 'Alarmierte Wachen',
-            type: plan.target === 'bank' ? 'police' : 'guard',
-            hp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
-            maxHp: Math.round(plan.enemyHp * (isBribe ? 0.75 : 1)),
-            power: Math.round(plan.enemyPower * (isBribe ? 0.75 : 1)),
-            count: 3,
-            rewardCash: Math.round(rawLoot * safeBonus),
-            rewardPoints: plan.rewardPoints,
-            wantedGain: plan.wantedGain,
-            triggerChaseOnWin: true,
-            onWinAction: actionMap[plan.target],
-          },
+          nextSafe,
+          fallbackEnemy: nextSafe.fallbackEnemy,
         },
       };
     });
@@ -1181,31 +1213,17 @@ export default function App() {
     });
   };
 
-  // --- Gefängnisausbruch ---
+  // --- Gefängnisausbruch (öffnet Joliet Breakout Minispiel mit optionaler Auto-Wertung) ---
   const handleJailBreak = () => {
     setGameState((prev) => {
       if (!prev) return prev;
-      const p = { ...prev.players[prev.currentPlayerIndex] };
+      const p = prev.players[prev.currentPlayerIndex];
       if (p.jailTurns <= 0) return prev;
-      if (Math.random() < 0.42) {
-        sidAudio.fanfare();
-        p.jailTurns = 0;
-        p.movesLeft = 2;
-        p.wanted = Math.min(100, p.wanted + 25);
-        p.points += 150;
-        const next = {
-          ...prev,
-          players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
-        };
-        return addLog(next, `${p.name} gelingt der Ausbruch! (+150 Pkt.)`, 'good');
-      }
-      sidAudio.jailDoor();
-      p.jailTurns += 1;
-      const next = {
+      sidAudio.keyClick();
+      return {
         ...prev,
-        players: prev.players.map((pl, i) => (i === prev.currentPlayerIndex ? p : pl)),
+        activeBreakout: { jailTurns: p.jailTurns },
       };
-      return addLog(next, `Ausbruch gescheitert! +1 Monat Einzelhaft.`, 'bad');
     });
   };
 
@@ -1843,10 +1861,296 @@ export default function App() {
           onUpdatePlayer={handleUpdatePlayer}
           onStartCombat={startCombat}
           onStartHeistPlan={startHeistPlan}
+          onStartPress={(cost, baseFake) =>
+            setGameState((p) =>
+              p ? { ...p, activeLocation: null, activePress: { cost, baseFake } } : p
+            )
+          }
+          onStartBoat={(depositCost) =>
+            setGameState((p) =>
+              p ? { ...p, activeLocation: null, activeBoat: { depositCost } } : p
+            )
+          }
+          onStartSniper={(rewardCash, rewardPoints, fallbackEnemy) =>
+            setGameState((p) =>
+              p
+                ? {
+                    ...p,
+                    activeLocation: null,
+                    activeSniper: { rewardCash, rewardPoints, fallbackEnemy },
+                  }
+                : p
+            )
+          }
           onOpenCasino={() =>
             setGameState((p) => (p ? { ...p, activeLocation: null, activeCasino: true } : p))
           }
           onTriggerArrest={triggerArrest}
+        />
+      )}
+
+      {gameState && gameState.activePress && activePlayer && (
+        <PressModal
+          press={gameState.activePress}
+          hasAccountant={hasSpecialist(activePlayer, 'accountant')}
+          onCancel={() => setGameState((p) => (p ? { ...p, activePress: null } : p))}
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev || !prev.activePress) return prev;
+              const pr = prev.activePress;
+              const p = { ...prev.players[prev.currentPlayerIndex] };
+              const totalFake = p.fakeCash + res.fakeEarned;
+              const weightedQuality =
+                totalFake > 0
+                  ? Math.round(
+                      (p.fakeCash * (p.fakeCashQuality ?? 72) + res.fakeEarned * res.quality) /
+                        totalFake
+                    )
+                  : res.quality;
+              p.cash = Math.max(0, p.cash - pr.cost);
+              p.fakeCash = totalFake;
+              p.fakeCashQuality = Math.max(50, Math.min(95, weightedQuality));
+              p.wanted = Math.min(100, p.wanted + 8);
+              p.points += res.grade === 'A' ? 75 : res.grade === 'B' ? 55 : 35;
+              const next: GameState = {
+                ...prev,
+                activePress: null,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              return addLog(
+                next,
+                `BLÜTEN-PRESSE (Note ${res.grade}): ${p.name} druckt ${formatMoney(res.fakeEarned)} Falschgeld (Qualität ${p.fakeCashQuality}%).`,
+                res.grade === 'D' ? 'warn' : 'good'
+              );
+            });
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeBoat && activePlayer && (
+        <BoatModal
+          boat={gameState.activeBoat}
+          hasDriver={hasSpecialist(activePlayer, 'driver')}
+          onCancel={() => setGameState((p) => (p ? { ...p, activeBoat: null } : p))}
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeBoat) return prev;
+              const cost = prev.activeBoat.depositCost;
+              const p = { ...prev.players[prev.currentPlayerIndex] };
+              p.cash = Math.max(0, p.cash - cost);
+              if (res.success) {
+                const free = Math.max(0, getMaxCargo(p) - getTotalGoods(p));
+                const addW = Math.min(res.whiskyWon, free);
+                const addC = Math.min(res.cigarsWon, Math.max(0, free - addW));
+                p.goods = {
+                  ...p.goods,
+                  whisky: (p.goods.whisky ?? 0) + addW,
+                  cigars: (p.goods.cigars ?? 0) + addC,
+                };
+                p.booze = p.goods.whisky;
+                // Überschuss direkt am Kai pauschal verkaufen
+                const overflow = res.whiskyWon - addW + (res.cigarsWon - addC);
+                const overflowCash = overflow * 85;
+                if (overflowCash > 0) p.cash += overflowCash;
+                p.points += res.bonusPoints;
+                p.wanted = Math.min(100, p.wanted + 9);
+                const next: GameState = {
+                  ...prev,
+                  activeBoat: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? p : pl
+                  ),
+                };
+                return addLog(
+                  next,
+                  `LAKE MICHIGAN SCHMUGGEL: +${addW} Whisky, +${addC} Zigarren${
+                    overflowCash > 0 ? ` (+${formatMoney(overflowCash)} Kai-Verkauf)` : ''
+                  }!`,
+                  'good'
+                );
+              }
+              p.wanted = Math.min(100, p.wanted + 22);
+              p.hp = Math.max(10, p.hp - 10);
+              const next: GameState = {
+                ...prev,
+                activeBoat: null,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              return addLog(
+                next,
+                `KÜSTENWACHE! ${p.name} verliert die Schmuggel-Ladung (+22 Fahndung).`,
+                'bad'
+              );
+            });
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeBreakout && activePlayer && (
+        <BreakoutModal
+          breakout={gameState.activeBreakout}
+          hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
+          onCancel={() => setGameState((p) => (p ? { ...p, activeBreakout: null } : p))}
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev) return prev;
+              const p = { ...prev.players[prev.currentPlayerIndex] };
+              if (res.escaped) {
+                p.jailTurns = 0;
+                p.movesLeft = 2;
+                p.wanted = Math.min(100, p.wanted + 25);
+                p.points += 160;
+                p.cash += res.bonusCash;
+                const next: GameState = {
+                  ...prev,
+                  activeBreakout: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? p : pl
+                  ),
+                };
+                return addLog(
+                  next,
+                  `JOLIET BREAKOUT: ${p.name} bricht aus! (+160 Pkt.${
+                    res.bonusCash > 0 ? `, +${formatMoney(res.bonusCash)}` : ''
+                  })`,
+                  'good'
+                );
+              }
+              p.jailTurns += 1;
+              const next: GameState = {
+                ...prev,
+                activeBreakout: null,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? p : pl
+                ),
+              };
+              return addLog(next, `Ausbruch gescheitert! +1 Monat Einzelhaft.`, 'bad');
+            });
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeSniper && activePlayer && (
+        <SniperModal
+          sniper={gameState.activeSniper}
+          hasArmory={activePlayer.upgrades.includes('armory')}
+          onCancel={() => setGameState((p) => (p ? { ...p, activeSniper: null } : p))}
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeSniper) return prev;
+              const sn = prev.activeSniper;
+              if (res.hitMayor) {
+                let p = { ...prev.players[prev.currentPlayerIndex] };
+                p.eliminatedMayor = true;
+                p.wanted = Math.min(100, p.wanted + 45);
+                p.crimesCommitted += 1;
+                const c = advanceContracts(p, { type: 'commit_crimes' });
+                p = c.player;
+                let next: GameState = {
+                  ...prev,
+                  activeSniper: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? p : pl
+                  ),
+                };
+                next = addLog(
+                  next,
+                  `RATHAUS-ATTENTAT: ${p.name} schaltet den Bürgermeister per Scharfschützengewehr aus!`,
+                  'news'
+                );
+                const victory = checkVictory({
+                  ...next,
+                  players: next.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex
+                      ? { ...pl, cash: pl.cash + sn.rewardCash, points: pl.points + sn.rewardPoints }
+                      : pl
+                  ),
+                });
+                if (victory) {
+                  return {
+                    ...next,
+                    players: next.players.map((pl, i) =>
+                      i === prev.currentPlayerIndex
+                        ? { ...pl, cash: pl.cash + sn.rewardCash, points: pl.points + sn.rewardPoints }
+                        : pl
+                    ),
+                    phase: 'GAME_OVER',
+                    winnerId: victory.winnerId,
+                    winReason: victory.reason,
+                  };
+                }
+                return {
+                  ...next,
+                  activeChase: {
+                    reason: 'Rathaus-Flucht nach Attentat!',
+                    durationSec: 18,
+                    speedMult: 1.25,
+                    shields: getChaseShields(p),
+                    pendingCash: sn.rewardCash,
+                    pendingPoints: sn.rewardPoints,
+                  },
+                };
+              }
+              return {
+                ...prev,
+                activeSniper: null,
+                activeCombat: {
+                  enemy: sn.fallbackEnemy,
+                  playerCover: false,
+                  round: 1,
+                  log: ['Fehlschuss! Die Leibgarde des Bürgermeisters stürmt dein Versteck!'],
+                  finished: false,
+                },
+              };
+            });
+          }}
+        />
+      )}
+
+      {gameState && gameState.activeStealth && activePlayer && (
+        <StealthHeistModal
+          stealth={gameState.activeStealth}
+          hasScanner={activePlayer.upgrades.includes('scanner')}
+          hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
+          onComplete={(res) => {
+            setGameState((prev) => {
+              if (!prev || !prev.activeStealth) return prev;
+              const st = prev.activeStealth;
+              if (res.reachedVault) {
+                const safeBonusZone = res.camsDisabled
+                  ? hasSpecialist(prev.players[prev.currentPlayerIndex], 'safecracker')
+                    ? 12
+                    : 8
+                  : 0;
+                const upgradedSafe = {
+                  ...st.nextSafe,
+                  zoneWidth: st.nextSafe.zoneWidth + safeBonusZone,
+                  speed: res.camsDisabled ? st.nextSafe.speed * 0.85 : st.nextSafe.speed,
+                  lootCash: st.nextSafe.lootCash + res.bonusCash,
+                };
+                return {
+                  ...prev,
+                  activeStealth: null,
+                  activeSafeCrack: upgradedSafe,
+                };
+              }
+              return {
+                ...prev,
+                activeStealth: null,
+                activeCombat: {
+                  enemy: st.fallbackEnemy,
+                  playerCover: false,
+                  round: 1,
+                  log: ['ALARM beim Schleich-Einbruch! Die Wachen eröffnen das Feuer!'],
+                  finished: false,
+                },
+              };
+            });
+          }}
         />
       )}
 

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
-import { formatMoney, randInt } from '../game/engine';
+import { formatMoney, hasSpecialist, randInt } from '../game/engine';
 import type { Player } from '../game/types';
+import { PokerTab } from './PokerTab';
 
 interface CasinoModalProps {
   player: Player;
@@ -60,7 +61,7 @@ export const CasinoModal: React.FC<CasinoModalProps> = ({
   onCashDelta,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'roulette' | 'slots' | 'bj'>('roulette');
+  const [tab, setTab] = useState<'roulette' | 'slots' | 'bj' | 'poker'>('roulette');
   const [bet, setBet] = useState(100);
   const [betType, setBetType] = useState<'red' | 'black' | 'even' | 'odd' | 'zero'>('red');
   const [spinning, setSpinning] = useState(false);
@@ -266,11 +267,11 @@ export const CasinoModal: React.FC<CasinoModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-3 border-b border-[#4A4A4A] font-term text-xs font-bold">
+        <div className="grid grid-cols-4 border-b border-[#4A4A4A] font-term text-[11px] sm:text-xs font-bold">
           <button
             type="button"
             onClick={() => setTab('roulette')}
-            className={`min-h-[42px] cursor-pointer ${
+            className={`min-h-[44px] cursor-pointer ${
               tab === 'roulette' ? 'bg-[#56AC4D] text-black' : 'bg-black text-[#B2B2B2]'
             }`}
           >
@@ -279,7 +280,7 @@ export const CasinoModal: React.FC<CasinoModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('slots')}
-            className={`min-h-[42px] cursor-pointer ${
+            className={`min-h-[44px] cursor-pointer ${
               tab === 'slots' ? 'bg-[#EDF171] text-black' : 'bg-black text-[#B2B2B2]'
             }`}
           >
@@ -288,11 +289,20 @@ export const CasinoModal: React.FC<CasinoModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('bj')}
-            className={`min-h-[42px] cursor-pointer ${
+            className={`min-h-[44px] cursor-pointer ${
               tab === 'bj' ? 'bg-[#75CEC8] text-black' : 'bg-black text-[#B2B2B2]'
             }`}
           >
             17 &amp; 4
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('poker')}
+            className={`min-h-[44px] cursor-pointer ${
+              tab === 'poker' ? 'bg-[#9AD284] text-black' : 'bg-black text-[#B2B2B2]'
+            }`}
+          >
+            POKER
           </button>
         </div>
 
@@ -451,6 +461,15 @@ export const CasinoModal: React.FC<CasinoModalProps> = ({
                 </button>
               )}
             </>
+          )}
+
+          {tab === 'poker' && (
+            <PokerTab
+              playerCash={player.cash}
+              hasConsigliere={hasSpecialist(player, 'lawyer')}
+              casinoBonus={casinoBonus}
+              onCashDelta={onCashDelta}
+            />
           )}
         </div>
       </div>
