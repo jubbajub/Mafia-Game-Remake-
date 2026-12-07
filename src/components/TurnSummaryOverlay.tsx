@@ -47,6 +47,12 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
           <div className="bg-black border border-[#4A4A4A] p-3 flex flex-col gap-1.5 text-xs">
             <Row label="Schutzgeld-Einnahmen" value={summary.incomeProtection} positive />
             <Row label="Immobilien-Gewinne" value={summary.incomeProperty} positive />
+            {(summary.incomeSupplyChains ?? 0) > 0 && (
+              <Row label="Lieferketten-Synergien" value={summary.incomeSupplyChains ?? 0} positive />
+            )}
+            {(summary.autoLaunderedClean ?? 0) > 0 && (
+              <Row label="Auto-Geldwäsche (85%)" value={summary.autoLaunderedClean ?? 0} positive />
+            )}
             {summary.accountantBonus > 0 && (
               <Row label="Buchhalter-Bonus (+15%)" value={summary.accountantBonus} positive />
             )}
@@ -58,6 +64,9 @@ export const TurnSummaryOverlay: React.FC<TurnSummaryOverlayProps> = ({
             )}
             {summary.expenseLoanInterest > 0 && (
               <Row label="Kredit-Hai Zinsen (auf Schuld)" value={-summary.expenseLoanInterest} />
+            )}
+            {(summary.fbiEndlessFine ?? 0) > 0 && (
+              <Row label="FBI-/Steuer-Razzia (Endlos)" value={-(summary.fbiEndlessFine ?? 0)} />
             )}
             <div className="border-t border-[#4A4A4A] pt-1.5 mt-1 flex justify-between font-bold text-sm">
               <span>Netto-Veränderung</span>

@@ -22,6 +22,8 @@ import {
   WEAPONS,
   WORLD_EFFECTS,
 } from './constants';
+import { generateBarJobBoard, tickPlayerBarJobs } from './barJobs';
+import { BUSINESS_LEVELS, getActiveSupplyChains, SCENARIOS } from './meta';
 import type {
   CarDef,
   Contract,
@@ -487,7 +489,10 @@ export function createInitialGameState(config: GameConfig): GameState {
     { x: 3, y: 2 },
   ];
 
-  const startCash = config.difficulty === 'hard' ? 220 : 350;
+  const scenarioId = config.scenarioId ?? 'classic';
+  const scenario = SCENARIOS[scenarioId] ?? SCENARIOS.classic;
+  const startCash =
+    config.difficulty === 'hard' ? Math.max(100, Math.round(scenario.startCash * 0.75)) : scenario.startCash;
   const initialEffect = WORLD_EFFECTS[1]; // Günstiger Whisky zum Start
   const initialMarket = generateMarketPrices(initialEffect);
 
@@ -502,26 +507,26 @@ export function createInitialGameState(config: GameConfig): GameState {
       colorName: color.name,
       x: spot.x,
       y: spot.y,
-      movesLeft: BASE_FOOT_MOVES,
+      movesLeft: scenario.startCarId ? getCar(scenario.startCarId)?.moves ?? BASE_FOOT_MOVES : BASE_FOOT_MOVES,
       cash: startCash,
       fakeCash: 0,
       fakeCashQuality: 72,
       bankBalance: 0,
-      loanAmount: 0,
-      loanRoundsLeft: 0,
+      loanAmount: p.isAI ? 0 : scenario.startLoan,
+      loanRoundsLeft: !p.isAI && scenario.startLoan > 0 ? LOAN_DEADLINE_ROUNDS : 0,
       loanInvestment: 0,
       points: 0,
       hp: 100,
       maxHp: 100,
-      wanted: 0,
+      wanted: p.isAI ? 0 : scenario.startWanted,
       jailTurns: 0,
       weaponId: 'fists',
       armorVest: false,
       dynamite: 0,
-      carId: null,
+      carId: p.isAI ? null : scenario.startCarId,
       carCondition: 100,
-      booze: 0,
-      goods: { whisky: 0, cigars: 0, silk: 0, morphine: 0 },
+      booze: p.isAI ? 0 : scenario.startWhisky,
+      goods: { whisky: p.isAI ? 0 : scenario.startWhisky, cigars: 0, silk: 0, morphine: 0 },
       gangCount: 0,
       gangPower: 0,
       gangWages: 0,
@@ -534,9 +539,24 @@ export function createInitialGameState(config: GameConfig): GameState {
       eliminatedMayor: false,
       crimesCommitted: 0,
       shootoutsWon: 0,
+      campaignChapter: 1,
+      campaignStats: {
+        pubJobsDone: 0,
+        boatRunsWon: 0,
+        goodsTraded: 0,
+        pressGradeBPlus: 0,
+        fakeLaundered: 0,
+        majorHeistsWon: 0,
+        bossesDefeated: 0,
+      },
+      activeBarJobs: [],
+      barTrust: 0,
+      barJobsCompleted: 0,
       alive: true,
     };
   });
+
+  const initialBoard = generateBarJobBoard(0, [], null, 1);
 
   const relations: Record<string, RelationEntry> = {};
   for (let i = 0; i < players.length; i++) {
@@ -548,7 +568,7 @@ export function createInitialGameState(config: GameConfig): GameState {
   const initialLog: LogEntry = {
     id: 1,
     date: 'JAN 1925',
-    text: `Chicago 1925: Frisch aus dem Knast mit $${startCash}. Prüfe deine Aufträge im Tab JOBS!`,
+    text: `Chicago 1925 (${scenario.name}): Start mit $${startCash}. Prüfe Kampagne, Imperium & JOBS!`,
     tone: 'news',
   };
 
@@ -559,6 +579,9 @@ export function createInitialGameState(config: GameConfig): GameState {
     month: 1,
     endYear: config.endYear,
     difficulty: config.difficulty,
+    scenarioId,
+    endlessMode: false,
+    endlessChoicePending: null,
     currentPlayerIndex: 0,
     players,
     territories: {},
@@ -568,7 +591,7 @@ export function createInitialGameState(config: GameConfig): GameState {
     roadblock: { x: 0, y: 0, active: false, turnsLeft: 0 },
     market: initialMarket,
     worldEffect: initialEffect,
-    escalation: 1,
+    escalation: scenario.startEscalation,
     logs: [initialLog],
     nextLogId: 2,
     activeLocation: null,
@@ -594,6 +617,9 @@ export function createInitialGameState(config: GameConfig): GameState {
     pubJobDoneThisTurn: false,
     pubJobBag: [],
     lastPubJobKind: null,
+    barJobBoard: initialBoard.offers,
+    barJobBag: initialBoard.nextBag,
+    lastBarJobId: initialBoard.nextLastId,
   };
 }
 
@@ -685,6 +711,10 @@ export function checkVictory(state: GameState): { winnerId: number; reason: stri
     };
   }
 
+  if (state.endlessMode) {
+    return null;
+  }
+
   for (const p of alivePlayers) {
     const rank = getRank(p.points);
     if (rank.level >= 9 && p.robbedArmoredCar && p.eliminatedMayor) {
@@ -724,16 +754,65 @@ export function processMonthlyLedgerForPlayer(
   let incomeProtection = 0;
   let incomeProperty = 0;
 
+  let camoCount = 0;
+  let respectFromLevels = 0;
   for (const terr of Object.values(state.territories)) {
     if (terr && terr.ownerId === p.id) {
       if (terr.type === 'protection') incomeProtection += terr.income;
-      if (terr.type === 'owned') incomeProperty += terr.income;
+      if (terr.type === 'owned') {
+        const lvl = (terr.level ?? 1) as 1 | 2 | 3 | 4;
+        const lvlInfo = BUSINESS_LEVELS[lvl] ?? BUSINESS_LEVELS[1];
+        incomeProperty += Math.round(terr.income * lvlInfo.incomeMult);
+        respectFromLevels += lvlInfo.respectPerMonth;
+      }
+      if (terr.camouflaged) camoCount += 1;
+    }
+  }
+
+  // Lieferketten-Synergien
+  const activeChains = getActiveSupplyChains(state.territories, p.id);
+  let incomeSupplyChains = 0;
+  let autoLaunderedClean = 0;
+  for (const chain of activeChains) {
+    incomeSupplyChains += chain.monthlyBonusCash;
+    if (chain.autoLaunderFake && p.fakeCash > 0) {
+      const batch = Math.min(p.fakeCash, chain.autoLaunderFake);
+      const clean = Math.round(batch * 0.85);
+      p.fakeCash -= batch;
+      autoLaunderedClean += clean;
+      p.campaignStats = {
+        ...p.campaignStats,
+        fakeLaundered: (p.campaignStats?.fakeLaundered ?? 0) + batch,
+      };
+    }
+    if (chain.bonusGoods) {
+      let free = Math.max(0, getMaxCargo(p) - getTotalGoods(p));
+      const updatedGoods = { ...p.goods };
+      for (const [gId, qty] of Object.entries(chain.bonusGoods)) {
+        if (!qty || free <= 0) continue;
+        const add = Math.min(qty, free);
+        updatedGoods[gId as GoodId] = (updatedGoods[gId as GoodId] ?? 0) + add;
+        free -= add;
+      }
+      p.goods = updatedGoods;
+      p.booze = updatedGoods.whisky;
     }
   }
 
   const accountantBonus = hasSpecialist(p, 'accountant')
-    ? Math.round((incomeProtection + incomeProperty) * 0.15)
+    ? Math.round((incomeProtection + incomeProperty + incomeSupplyChains) * 0.15)
     : 0;
+
+  // Endlos-Modus: FBI/Steuerfahndung alle 3 Runden
+  let fbiEndlessFine = 0;
+  if (state.endlessMode && !p.isAI && state.round % 3 === 0) {
+    const rawFine = Math.round(450 + Math.max(0, state.round - 10) * 65);
+    const mitigation = Math.max(
+      0.35,
+      1 - camoCount * 0.12 - (hasSpecialist(p, 'lawyer') ? 0.2 : 0) - (hasSpecialist(p, 'accountant') ? 0.15 : 0)
+    );
+    fbiEndlessFine = Math.round(rawFine * mitigation);
+  }
 
   const incomeInvestment = Math.round(p.loanInvestment * INVESTMENT_INTEREST_RATE);
   const incomeBankInterest = Math.round(p.bankBalance * BANK_INTEREST_RATE);
@@ -753,10 +832,13 @@ export function processMonthlyLedgerForPlayer(
   const cashDelta =
     incomeProtection +
     incomeProperty +
+    incomeSupplyChains +
+    autoLaunderedClean +
     accountantBonus +
     incomeInvestment -
     expenseWages -
-    expenseSpecialists;
+    expenseSpecialists -
+    fbiEndlessFine;
   p.cash += cashDelta;
 
   if (p.cash < 0 && p.bankBalance > 0) {
@@ -816,18 +898,21 @@ export function processMonthlyLedgerForPlayer(
     }
   }
 
-  // Kontrakte ticken (inkl. low_wanted Check)
+  // Kontrakte & Bar-Aufträge ticken
   const cRes = advanceContracts(p, { type: 'turn_end' });
   p = cRes.player;
+  const bjTick = tickPlayerBarJobs(p);
+  p = bjTick.player;
 
   if (p.wanted > 0) {
-    p.wanted = Math.max(0, p.wanted - (state.difficulty === 'hard' ? 2 : 4));
+    p.wanted = Math.max(0, p.wanted - (state.difficulty === 'hard' ? 2 : 4) - camoCount);
   }
   if (p.jailTurns > 0) {
     p.jailTurns = Math.max(0, p.jailTurns - 1);
   }
-  if (incomeProtection + incomeProperty > 0) {
-    p.points += Math.round((incomeProtection + incomeProperty) / 180);
+  if (incomeProtection + incomeProperty + incomeSupplyChains > 0 || respectFromLevels > 0) {
+    p.points +=
+      Math.round((incomeProtection + incomeProperty + incomeSupplyChains) / 180) + respectFromLevels;
   }
 
   p.movesLeft = p.jailTurns > 0 ? 0 : getMaxMoves(p);
@@ -856,12 +941,15 @@ export function processMonthlyLedgerForPlayer(
     monthLabel: formatDate(state.year, state.month),
     incomeProtection,
     incomeProperty,
+    incomeSupplyChains,
+    autoLaunderedClean,
     accountantBonus,
     incomeInvestment,
     incomeBankInterest,
     expenseWages,
     expenseSpecialists,
     expenseLoanInterest,
+    fbiEndlessFine,
     netChange: cashDelta + incomeBankInterest,
     foreclosed,
     rankUp,
@@ -875,10 +963,20 @@ export function processMonthlyLedgerForPlayer(
 export function advanceWorldEvents(state: GameState): GameState {
   const roads = getRoadTiles();
   const nextEffect = pickWorldEffect();
+  const topRankLvl = state.players.reduce((m, pl) => Math.max(m, getRank(pl.points).level), 0);
+  const rotatedBoard = generateBarJobBoard(
+    topRankLvl,
+    state.barJobBag ?? [],
+    state.lastBarJobId ?? null,
+    state.round * 13 + state.month
+  );
   let next: GameState = {
     ...state,
     worldEffect: nextEffect,
     market: generateMarketPrices(nextEffect, state.market),
+    barJobBoard: rotatedBoard.offers,
+    barJobBag: rotatedBoard.nextBag,
+    lastBarJobId: rotatedBoard.nextLastId,
   };
 
   // Diplomatie-Waffenstillstände runterzählen
@@ -1372,11 +1470,33 @@ export function normalizeLoadedState(raw: GameState): GameState {
           ? p.contracts
           : [generateContract(rank.level, idx * 10 + 1), generateContract(rank.level, idx * 10 + 2)],
       contractsCompleted: p.contractsCompleted ?? 0,
+      campaignChapter: p.campaignChapter ?? 1,
+      campaignStats: {
+        pubJobsDone: p.campaignStats?.pubJobsDone ?? 0,
+        boatRunsWon: p.campaignStats?.boatRunsWon ?? 0,
+        goodsTraded: p.campaignStats?.goodsTraded ?? 0,
+        pressGradeBPlus: p.campaignStats?.pressGradeBPlus ?? 0,
+        fakeLaundered: p.campaignStats?.fakeLaundered ?? 0,
+        majorHeistsWon: p.campaignStats?.majorHeistsWon ?? 0,
+        bossesDefeated: p.campaignStats?.bossesDefeated ?? 0,
+      },
+      activeBarJobs: Array.isArray(p.activeBarJobs) ? p.activeBarJobs : [],
+      barTrust: p.barTrust ?? 0,
+      barJobsCompleted: p.barJobsCompleted ?? 0,
     };
   });
 
+  const topRank = players.reduce((m, pl) => Math.max(m, getRank(pl.points).level), 0);
+  const hasBoard = Array.isArray(raw.barJobBoard) && raw.barJobBoard.length > 0;
+  const fallbackBoard = hasBoard
+    ? null
+    : generateBarJobBoard(topRank, Array.isArray(raw.barJobBag) ? raw.barJobBag : [], raw.lastBarJobId ?? null, raw.round ?? 1);
+
   const normalized: GameState = {
     ...raw,
+    scenarioId: raw.scenarioId ?? 'classic',
+    endlessMode: Boolean(raw.endlessMode),
+    endlessChoicePending: null,
     players,
     relations: raw.relations ?? {},
     roadblock: raw.roadblock ?? { x: 0, y: 0, active: false, turnsLeft: 0 },
@@ -1403,6 +1523,9 @@ export function normalizeLoadedState(raw: GameState): GameState {
     pubJobDoneThisTurn: Boolean(raw.pubJobDoneThisTurn),
     pubJobBag: Array.isArray(raw.pubJobBag) ? raw.pubJobBag : [],
     lastPubJobKind: raw.lastPubJobKind ?? null,
+    barJobBoard: fallbackBoard ? fallbackBoard.offers : raw.barJobBoard,
+    barJobBag: fallbackBoard ? fallbackBoard.nextBag : Array.isArray(raw.barJobBag) ? raw.barJobBag : [],
+    lastBarJobId: fallbackBoard ? fallbackBoard.nextLastId : raw.lastBarJobId ?? null,
     phase: 'PLAYING',
   };
   normalized.escalation = computeEscalation(normalized);

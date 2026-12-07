@@ -6,6 +6,7 @@ import {
   MAP_COLS,
   MAP_ROWS,
 } from '../game/constants';
+import { getPlayerBarJobTargetLocations } from '../game/barJobs';
 import { findPath, getReachableTiles } from '../game/engine';
 import type { GameState, LocationId } from '../game/types';
 
@@ -244,6 +245,31 @@ export const ChicagoMapCanvas: React.FC<ChicagoMapCanvasProps> = ({
       ctx.font = 'bold 7px "IBM Plex Mono", monospace';
       ctx.textAlign = 'center';
       ctx.fillText('SPERRE', rx + 22, ry + 22);
+    }
+
+    // 5c. Bar-Auftrags-Zielmarker (! = Zielort, ✓ = Rückkehr in Bar für +25% Bonus)
+    const curPl = state.players[state.currentPlayerIndex];
+    if (curPl && !curPl.isAI && (curPl.activeBarJobs?.length ?? 0) > 0) {
+      const { activeTargets, returnTargets } = getPlayerBarJobTargetLocations(curPl);
+      const pulse = Math.floor(tick / 4) % 2 === 0;
+      const drawBadge = (locId: LocationId, symbol: string, color: string) => {
+        const loc = LOCATIONS[locId];
+        if (!loc) return;
+        const bx = loc.x * TILE_W + TILE_W - 15;
+        const by = loc.y * TILE_H + 3 + (pulse ? 0 : -2);
+        ctx.fillStyle = C64.black;
+        ctx.fillRect(bx - 1, by - 1, 14, 14);
+        ctx.fillStyle = pulse ? color : C64.white;
+        ctx.fillRect(bx, by, 12, 12);
+        ctx.fillStyle = C64.black;
+        ctx.font = 'bold 10px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(symbol, bx + 6, by + 10);
+      };
+      activeTargets.forEach((id) => drawBadge(id, '!', C64.yellow));
+      returnTargets.forEach((id) => {
+        if (!activeTargets.has(id)) drawBadge(id, '✓', C64.lightGreen);
+      });
     }
 
     // 6. Spieler-Figuren / Autos

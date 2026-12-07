@@ -3,28 +3,35 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   BookOpen,
+  Building2,
+  Flag,
   Monitor,
   Music,
   Save,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { sidAudio } from './audio/sidAudio';
 import { ChicagoMapCanvas } from './canvas/ChicagoMapCanvas';
+import { BarJobBoardModal } from './components/BarJobBoardModal';
 import { C64BootScreen } from './components/C64BootScreen';
+import { CampaignModal } from './components/CampaignModal';
 import { CasinoModal } from './components/CasinoModal';
 import { ChaseModal } from './components/ChaseModal';
 import { CourtModal } from './components/CourtModal';
 import { DiskModal } from './components/DiskModal';
+import { EmpireModal } from './components/EmpireModal';
 import { EventModal, TurfAttackModal } from './components/EventModal';
 import { GameOverScreen } from './components/GameOverScreen';
+import { HallOfFameModal } from './components/HallOfFameModal';
 import { HeistPlannerModal } from './components/HeistPlannerModal';
 import { HotwireModal } from './components/HotwireModal';
 import { BoatModal } from './components/BoatModal';
@@ -85,7 +92,27 @@ import {
   saveGameToSlot,
   setRelation,
 } from './game/engine';
+import {
+  BUSINESS_LEVELS,
+  getActiveSupplyChains,
+  getBusinessUpgradeCost,
+  getCamouflageCost,
+  getPlayerNetWorth as getMetaNetWorth,
+  markScenarioCompleted,
+  recordHallOfFameRun,
+  SCENARIOS,
+  unlockTrophy,
+} from './game/meta';
+import {
+  acceptBarJobOffer,
+  BAR_RETURN_BONUS_MULT,
+  getBarTrustTier,
+  MAX_ACTIVE_BAR_JOBS,
+} from './game/barJobs';
 import type {
+  ActiveBarJob,
+  BarJobOffer,
+  CampaignChapterDef,
   CombatEnemy,
   GameConfig,
   GameState,
@@ -95,6 +122,7 @@ import type {
   Player,
   PubJobKind,
   SaveSlotMeta,
+  TrophyDef,
 } from './game/types';
 
 export default function App() {
@@ -109,6 +137,191 @@ export default function App() {
   );
   const [hoveredLoc, setHoveredLoc] = useState<LocationId | null>(null);
   const [sideTab, setSideTab] = useState<'status' | 'jobs' | 'ranks' | 'log'>('status');
+  const [showEmpire, setShowEmpire] = useState(false);
+  const [showCampaign, setShowCampaign] = useState(false);
+  const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [pendingBossChapter, setPendingBossChapter] = useState<CampaignChapterDef | null>(null);
+  const [barBoardLoc, setBarBoardLoc] = useState<'pub_angel' | 'harbor_bar' | null>(null);
+  const [pendingBarOffer, setPendingBarOffer] = useState<{
+    offer: BarJobOffer;
+    barId: 'pub_angel' | 'harbor_bar';
+  } | null>(null);
+  const [trophyToast, setTrophyToast] = useState<TrophyDef | null>(null);
+  const recordedRunRef = useRef<string | null>(null);
+
+  const tryUnlockTrophy = useCallback((id: string) => {
+    const res = unlockTrophy(id);
+    if (res.unlockedNow && res.trophy) {
+      sidAudio.fanfare();
+      setTrophyToast(res.trophy);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!trophyToast) return;
+    const t = window.setTimeout(() => setTrophyToast(null), 3600);
+    return () => window.clearTimeout(t);
+  }, [trophyToast]);
+
+  // Passive Trophäen-Prüfung (Vermögen >= $25k, Lieferkette aktiv, Monopol)
+  useEffect(() => {
+    if (!gameState || gameState.phase !== 'PLAYING') return;
+    const cur = gameState.players[gameState.currentPlayerIndex];
+    if (!cur || cur.isAI) return;
+    if (getMetaNetWorth(cur) >= 25000) {
+      tryUnlockTrophy('rich_25k');
+    }
+    if (getActiveSupplyChains(gameState.territories, cur.id).length >= 1) {
+      tryUnlockTrophy('supply_baron');
+    }
+    if (
+      Object.values(gameState.territories).some(
+        (t) => t?.ownerId === cur.id && t.type === 'owned' && (t.level ?? 1) >= 4
+      )
+    ) {
+      tryUnlockTrophy('monopoly_king');
+    }
+  }, [gameState, tryUnlockTrophy]);
+
+  // Automatischer Hall-of-Fame-Eintrag bei GAME_OVER (einmalig pro Partie)
+  useEffect(() => {
+    if (!gameState || gameState.phase !== 'GAME_OVER') return;
+    const runKey = `${gameState.round}_${gameState.year}_${gameState.month}_${gameState.winnerId ?? 'none'}_${gameState.winReason ?? ''}`;
+    if (recordedRunRef.current === runKey) return;
+    recordedRunRef.current = runKey;
+
+    const humans = gameState.players.filter((pl) => !pl.isAI);
+    const best = [...(humans.length > 0 ? humans : gameState.players)].sort(
+      (a, b) => b.points - a.points || getMetaNetWorth(b) - getMetaNetWorth(a)
+    )[0];
+    if (!best) return;
+    const won = gameState.winnerId === best.id;
+    const scenarioId = gameState.scenarioId ?? 'classic';
+    const scenarioName = SCENARIOS[scenarioId]?.name ?? 'Klassik 1925';
+    recordHallOfFameRun(
+      {
+        playerName: best.name,
+        scenarioName,
+        year: gameState.year,
+        rounds: gameState.round,
+        points: best.points,
+        netWorth: getMetaNetWorth(best),
+        rankTitle: getRank(best.points).title,
+        victory: won,
+        endless: Boolean(gameState.endlessMode),
+      },
+      scenarioId
+    );
+    if (won && gameState.scenarioId === 'fbi_hunt') {
+      tryUnlockTrophy('fbi_survivor');
+    }
+  }, [gameState, tryUnlockTrophy]);
+
+  const applyVictoryOrChoice = (
+    next: GameState,
+    victory: { winnerId: number; reason: string }
+  ): GameState => {
+    const winner = next.players.find((pl) => pl.id === victory.winnerId);
+    sidAudio.rankUp();
+    if (winner && !winner.isAI && !next.endlessMode) {
+      return {
+        ...next,
+        endlessChoicePending: victory,
+        turnSummary: null,
+      };
+    }
+    return {
+      ...next,
+      phase: 'GAME_OVER',
+      winnerId: victory.winnerId,
+      winReason: victory.reason,
+      turnSummary: null,
+    };
+  };
+
+  const handleUpgradeBusiness = (locId: LocationId) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const p = prev.players[prev.currentPlayerIndex];
+      const terr = prev.territories[locId];
+      if (!terr || terr.ownerId !== p.id || terr.type !== 'owned') return prev;
+      const curLvl = (terr.level ?? 1) as 1 | 2 | 3 | 4;
+      if (curLvl >= 4) return prev;
+      const nextLvl = (curLvl + 1) as 2 | 3 | 4;
+      const loc = LOCATIONS[locId];
+      const cost = getBusinessUpgradeCost(loc.buyPrice ?? 2500, curLvl);
+      if (p.cash < cost) return prev;
+      sidAudio.cash();
+      const updatedPlayer: Player = {
+        ...p,
+        cash: p.cash - cost,
+        points: p.points + nextLvl * 45,
+      };
+      const next: GameState = {
+        ...prev,
+        players: prev.players.map((pl, i) =>
+          i === prev.currentPlayerIndex ? updatedPlayer : pl
+        ),
+        territories: {
+          ...prev.territories,
+          [locId]: { ...terr, level: nextLvl },
+        },
+      };
+      return addLog(
+        next,
+        `IMPERIUM: ${p.name} baut ${loc.shortName} auf Stufe ${nextLvl} (${BUSINESS_LEVELS[nextLvl].name}) aus (-${formatMoney(cost)}).`,
+        'good'
+      );
+    });
+  };
+
+  const handleToggleCamouflage = (locId: LocationId) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const p = prev.players[prev.currentPlayerIndex];
+      const terr = prev.territories[locId];
+      if (!terr || terr.ownerId !== p.id || terr.type !== 'owned' || terr.camouflaged) return prev;
+      const loc = LOCATIONS[locId];
+      const cost = getCamouflageCost(loc.buyPrice ?? 2500);
+      if (p.cash < cost) return prev;
+      sidAudio.cash();
+      const updatedPlayer: Player = {
+        ...p,
+        cash: p.cash - cost,
+        points: p.points + 35,
+      };
+      const next: GameState = {
+        ...prev,
+        players: prev.players.map((pl, i) =>
+          i === prev.currentPlayerIndex ? updatedPlayer : pl
+        ),
+        territories: {
+          ...prev.territories,
+          [locId]: { ...terr, camouflaged: true },
+        },
+      };
+      return addLog(
+        next,
+        `TARN-FASSADE: ${loc.shortName} läuft nun über Scheinfirmen (-3% Fahndung/Monat).`,
+        'info'
+      );
+    });
+  };
+
+  const handleRetireEndless = () => {
+    setShowEmpire(false);
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const p = prev.players[prev.currentPlayerIndex];
+      sidAudio.fanfare();
+      return {
+        ...prev,
+        phase: 'GAME_OVER',
+        winnerId: p.id,
+        winReason: `${p.name} zieht sich als ungeschlagener Endlos-Pate in die Ruhmeshalle zurück!`,
+      };
+    });
+  };
 
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots());
@@ -130,6 +343,12 @@ export default function App() {
   };
 
   const handleStartGame = (config: GameConfig) => {
+    recordedRunRef.current = null;
+    setShowEmpire(false);
+    setShowCampaign(false);
+    setPendingBossChapter(null);
+    setBarBoardLoc(null);
+    setPendingBarOffer(null);
     setGameState(createInitialGameState(config));
     setSideTab('status');
   };
@@ -153,7 +372,14 @@ export default function App() {
         s.activePubJob ||
         s.activeEvent ||
         s.activeTurfAttack ||
-        s.turnSummary
+        s.turnSummary ||
+        s.endlessChoicePending ||
+        showEmpire ||
+        showCampaign ||
+        showHallOfFame ||
+        pendingBossChapter ||
+        barBoardLoc ||
+        pendingBarOffer
     );
 
   // --- Verhaftung / Gericht auslösen (mit Consigliere-Rabatt) ---
@@ -599,14 +825,7 @@ export default function App() {
 
       const victory = checkVictory(nextState);
       if (victory) {
-        sidAudio.rankUp();
-        return {
-          ...nextState,
-          phase: 'GAME_OVER',
-          winnerId: victory.winnerId,
-          winReason: victory.reason,
-          turnSummary: null,
-        };
+        return applyVictoryOrChoice(nextState, victory);
       }
 
       const wasHuman = !prev.players[prev.currentPlayerIndex].isAI;
@@ -897,6 +1116,17 @@ export default function App() {
         p.crimesCommitted += 1;
 
         if (enemy.onWinAction === 'mayor_hit') p.eliminatedMayor = true;
+        if (enemy.onWinAction === 'campaign_boss') {
+          const beaten = enemy.campaignChapter ?? p.campaignChapter ?? 1;
+          p.campaignChapter = Math.min(6, Math.max(p.campaignChapter ?? 1, beaten + 1));
+          p.campaignStats = {
+            ...p.campaignStats,
+            bossesDefeated: (p.campaignStats?.bossesDefeated ?? 0) + 1,
+          };
+          if (beaten === 1) tryUnlockTrophy('chapter_1');
+          if (beaten >= 5) tryUnlockTrophy('chapter_5');
+        }
+        tryUnlockTrophy('first_blood');
         if (enemy.onWinAction === 'extort_takeover' && enemy.locationId) {
           const def = LOCATIONS[enemy.locationId];
           next.territories = {
@@ -927,19 +1157,13 @@ export default function App() {
         );
         next = addLog(
           next,
-          `${p.name} besiegt ${enemy.name}! (+${formatMoney(enemy.rewardCash)}, +${enemy.rewardPoints} Pkt.)`,
+          `${enemy.onWinAction === 'campaign_boss' ? 'KAPITEL-BOSS BESIEGT: ' : ''}${p.name} besiegt ${enemy.name}! (+${formatMoney(enemy.rewardCash)}, +${enemy.rewardPoints} Pkt.)`,
           'good'
         );
 
         const victory = checkVictory(next);
         if (victory) {
-          sidAudio.rankUp();
-          return {
-            ...next,
-            phase: 'GAME_OVER',
-            winnerId: victory.winnerId,
-            winReason: victory.reason,
-          };
+          return applyVictoryOrChoice(next, victory);
         }
         return next;
       }
@@ -1309,6 +1533,46 @@ export default function App() {
               <Monitor className={`w-4 h-4 ${crtOn ? 'text-[#75CEC8]' : 'text-zinc-500'}`} />
               <span className="hidden sm:inline">CRT</span>
             </button>
+            {gameState && gameState.phase === 'PLAYING' && activePlayer && !activePlayer.isAI && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    setShowCampaign(true);
+                  }}
+                  className="min-h-[38px] px-2.5 text-xs font-term text-[#EDF171] hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Story-Kampagne & Kapitel-Bosse"
+                >
+                  <Flag className="w-4 h-4 text-[#EDF171]" />
+                  <span className="hidden sm:inline">Kampagne</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    setShowEmpire(true);
+                  }}
+                  className="min-h-[38px] px-2.5 text-xs font-term text-[#A9FF9F] hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Imperium, Ausbaustufen & Lieferketten"
+                >
+                  <Building2 className="w-4 h-4 text-[#A9FF9F]" />
+                  <span className="hidden sm:inline">Imperium</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                sidAudio.keyClick();
+                setShowHallOfFame(true);
+              }}
+              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Hall of Fame & Trophäen"
+            >
+              <Trophy className="w-4 h-4 text-[#EDF171]" />
+              <span className="hidden sm:inline">Ruhm</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1357,6 +1621,7 @@ export default function App() {
                 setDiskMode('save_load');
               }}
               onOpenManual={() => setDiskMode('manual')}
+              onOpenHallOfFame={() => setShowHallOfFame(true)}
               hasSaves={saveSlots.some(Boolean)}
             />
           ) : gameState.phase === 'GAME_OVER' ? (
@@ -1382,7 +1647,7 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
                     <span>
                       <strong className="text-[#EDF171]">{formatDate(gameState.year, gameState.month)}</strong>
-                      {gameState.endYear ? `/${gameState.endYear}` : ''}
+                      {gameState.endlessMode ? ' · ∞' : gameState.endYear ? `/${gameState.endYear}` : ''}
                     </span>
                     <span>
                       Lage: <strong style={{ color: escInfo.color }}>{escInfo.label}</strong>
@@ -1667,12 +1932,82 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* TAB: JOBS (Kontrakte + Schwarzmarkt-Ticker) */}
+                  {/* TAB: JOBS (Bar-Aufträge + Kontrakte + Schwarzmarkt-Ticker) */}
                   {activePlayer && sideTab === 'jobs' && (
                     <div className="p-3.5 flex flex-col gap-3 text-xs">
+                      {/* Bar-Aufträge (abholbar im Blauen Engel / Hafen-Destille) */}
                       <div>
                         <div className="flex justify-between items-center mb-1.5">
-                          <span className="text-[#EDF171] font-bold">AKTIVE AUFTRÄGE</span>
+                          <span className="text-[#EDF171] font-bold">
+                            BAR-AUFTRÄGE ({activePlayer.activeBarJobs?.length ?? 0}/
+                            {MAX_ACTIVE_BAR_JOBS})
+                          </span>
+                          <span
+                            className="text-[10px] font-semibold"
+                            style={{
+                              color: getBarTrustTier(activePlayer.barTrust ?? 0).color,
+                            }}
+                          >
+                            {getBarTrustTier(activePlayer.barTrust ?? 0).label}
+                          </span>
+                        </div>
+                        {(activePlayer.activeBarJobs?.length ?? 0) === 0 ? (
+                          <div className="bg-black border border-[#4A4A4A] p-2.5 text-[11px] text-[#B2B2B2]">
+                            Hole dir Aufträge im{' '}
+                            <strong className="text-[#EDF171]">Blauen Engel</strong> oder in der{' '}
+                            <strong className="text-[#EDF171]">Hafen-Destille</strong> ab! (
+                            {gameState.barJobBoard?.length ?? 0} Angebote aktiv)
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {(activePlayer.activeBarJobs ?? []).map((bj) => {
+                              const isReturn = bj.status === 'return_to_bar';
+                              const targetLoc = isReturn
+                                ? LOCATIONS[bj.pickupBar].shortName
+                                : LOCATIONS[bj.stages[bj.stageIndex].locationId].shortName;
+                              const cashShow = isReturn
+                                ? Math.round((bj.rewardCash * BAR_RETURN_BONUS_MULT) / 10) * 10
+                                : bj.rewardCash;
+                              return (
+                                <div
+                                  key={bj.uid}
+                                  className={`bg-black border p-2 ${
+                                    isReturn ? 'border-[#A9FF9F]' : 'border-[#EDF171]'
+                                  }`}
+                                >
+                                  <div className="flex justify-between gap-2">
+                                    <strong
+                                      className={
+                                        isReturn ? 'text-[#A9FF9F]' : 'text-[#EDF171]'
+                                      }
+                                    >
+                                      {isReturn ? '✓ ' : '! '}
+                                      {bj.title}
+                                    </strong>
+                                    <span className="text-[#75CEC8] shrink-0">
+                                      {bj.turnsLeft} Rd.
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between text-[11px] mt-1">
+                                    <span className="text-white truncate">
+                                      {isReturn
+                                        ? `Zurück: ${targetLoc} (+25%)`
+                                        : `Ziel: ${targetLoc} (${bj.stageIndex + 1}/${bj.stages.length})`}
+                                    </span>
+                                    <span className="text-[#A9FF9F] shrink-0">
+                                      {formatMoney(cashShow)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="border-t border-[#2E2C9B] pt-3">
+                        <div className="flex justify-between items-center mb-1.5">
+                          <span className="text-[#75CEC8] font-bold">LAUFENDE KONTRAKTE</span>
                           <span className="text-[#7B7B7B]">
                             Erledigt: {activePlayer.contractsCompleted}
                           </span>
@@ -1921,6 +2256,10 @@ export default function App() {
               };
             });
           }}
+          onOpenBarBoard={(barId) => {
+            setGameState((p) => (p ? { ...p, activeLocation: null } : p));
+            setBarBoardLoc(barId);
+          }}
           onOpenCasino={() =>
             setGameState((p) => (p ? { ...p, activeLocation: null, activeCasino: true } : p))
           }
@@ -1966,6 +2305,12 @@ export default function App() {
               p.wanted = Math.min(100, p.wanted + 8);
               const rawPts = res.grade === 'A' ? 75 : res.grade === 'B' ? 55 : 35;
               p.points += scaleReward(rawPts, pr.difficulty ?? 'hard');
+              if (res.grade === 'A' || res.grade === 'B') {
+                p.campaignStats = {
+                  ...p.campaignStats,
+                  pressGradeBPlus: (p.campaignStats?.pressGradeBPlus ?? 0) + 1,
+                };
+              }
               const next: GameState = {
                 ...prev,
                 activePress: null,
@@ -1979,6 +2324,7 @@ export default function App() {
                 res.grade === 'D' ? 'warn' : 'good'
               );
             });
+            if (res.grade === 'A') tryUnlockTrophy('master_printer');
           }}
         />
       )}
@@ -2024,6 +2370,10 @@ export default function App() {
                 if (overflowCash > 0) p.cash += overflowCash;
                 p.points += res.bonusPoints;
                 p.wanted = Math.min(100, p.wanted + 9);
+                p.campaignStats = {
+                  ...p.campaignStats,
+                  boatRunsWon: (p.campaignStats?.boatRunsWon ?? 0) + 1,
+                };
                 const next: GameState = {
                   ...prev,
                   activeBoat: null,
@@ -2054,6 +2404,7 @@ export default function App() {
                 'bad'
               );
             });
+            if (res.success) tryUnlockTrophy('ghost_boat');
           }}
         />
       )}
@@ -2115,6 +2466,7 @@ export default function App() {
               };
               return addLog(next, `Ausbruch gescheitert! +1 Monat Einzelhaft.`, 'bad');
             });
+            if (res.escaped) tryUnlockTrophy('houdini');
           }}
         />
       )}
@@ -2171,26 +2523,17 @@ export default function App() {
                   `RATHAUS-ATTENTAT: ${p.name} schaltet den Bürgermeister per Scharfschützengewehr aus!`,
                   'news'
                 );
-                const victory = checkVictory({
+                const withReward: GameState = {
                   ...next,
                   players: next.players.map((pl, i) =>
                     i === prev.currentPlayerIndex
                       ? { ...pl, cash: pl.cash + sn.rewardCash, points: pl.points + sn.rewardPoints }
                       : pl
                   ),
-                });
+                };
+                const victory = checkVictory(withReward);
                 if (victory) {
-                  return {
-                    ...next,
-                    players: next.players.map((pl, i) =>
-                      i === prev.currentPlayerIndex
-                        ? { ...pl, cash: pl.cash + sn.rewardCash, points: pl.points + sn.rewardPoints }
-                        : pl
-                    ),
-                    phase: 'GAME_OVER',
-                    winnerId: victory.winnerId,
-                    winReason: victory.reason,
-                  };
+                  return applyVictoryOrChoice(withReward, victory);
                 }
                 return {
                   ...next,
@@ -2216,6 +2559,7 @@ export default function App() {
                 },
               };
             });
+            if (res.hitMayor) tryUnlockTrophy('sniper_ace');
           }}
         />
       )}
@@ -2337,6 +2681,10 @@ export default function App() {
               p.wanted = Math.min(100, p.wanted + res.wantedGain);
               if (res.success) {
                 p.crimesCommitted += 1;
+                p.campaignStats = {
+                  ...p.campaignStats,
+                  pubJobsDone: (p.campaignStats?.pubJobsDone ?? 0) + 1,
+                };
                 const c1 = advanceContracts(p, { type: 'earn_cash', amount: res.cashEarned });
                 const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
                 if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
@@ -2356,6 +2704,7 @@ export default function App() {
                 res.success ? 'good' : 'warn'
               );
             });
+            if (res.success) tryUnlockTrophy('pub_worker');
           }}
         />
       )}
@@ -2411,6 +2760,10 @@ export default function App() {
               p.points += s.rewardPoints;
               p.wanted = Math.min(100, p.wanted + s.wantedGain);
               p.crimesCommitted += 1;
+              p.campaignStats = {
+                ...p.campaignStats,
+                majorHeistsWon: (p.campaignStats?.majorHeistsWon ?? 0) + 1,
+              };
               const c1 = advanceContracts(p, { type: 'earn_cash', amount: s.lootCash });
               const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
               if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
@@ -2430,12 +2783,7 @@ export default function App() {
               );
               const victory = checkVictory(next);
               if (victory) {
-                return {
-                  ...next,
-                  phase: 'GAME_OVER',
-                  winnerId: victory.winnerId,
-                  winReason: victory.reason,
-                };
+                return applyVictoryOrChoice(next, victory);
               }
               return next;
             });
@@ -2571,6 +2919,16 @@ export default function App() {
               if (ch.pendingTag === 'armored') {
                 p.robbedArmoredCar = true;
               }
+              if (
+                ch.pendingTag === 'bank' ||
+                ch.pendingTag === 'jeweler' ||
+                ch.pendingTag === 'train'
+              ) {
+                p.campaignStats = {
+                  ...p.campaignStats,
+                  majorHeistsWon: (p.campaignStats?.majorHeistsWon ?? 0) + 1,
+                };
+              }
               if (ch.pendingTag === 'car_theft' && ch.stolenCarId) {
                 p.carId = ch.stolenCarId;
                 p.carCondition = randInt(65, 90);
@@ -2598,12 +2956,7 @@ export default function App() {
               );
               const victory = checkVictory(next);
               if (victory) {
-                return {
-                  ...next,
-                  phase: 'GAME_OVER',
-                  winnerId: victory.winnerId,
-                  winReason: victory.reason,
-                };
+                return applyVictoryOrChoice(next, victory);
               }
               return next;
             });
@@ -2629,7 +2982,10 @@ export default function App() {
         <CasinoModal
           player={activePlayer}
           casinoBonus={Boolean(gameState.worldEffect?.casinoBonus)}
-          onCashDelta={(delta, logText, tone) =>
+          onCashDelta={(delta, logText, tone) => {
+            if (delta > 0 && logText.toUpperCase().includes('POKER')) {
+              tryUnlockTrophy('poker_shark');
+            }
             handleUpdatePlayer(
               (p) => ({
                 ...p,
@@ -2638,8 +2994,8 @@ export default function App() {
               }),
               logText,
               tone
-            )
-          }
+            );
+          }}
           onClose={() => setGameState((p) => (p ? { ...p, activeCasino: false } : p))}
         />
       )}
@@ -2704,6 +3060,288 @@ export default function App() {
           }}
           onClose={() => setDiskMode(null)}
         />
+      )}
+
+      {showEmpire && gameState && activePlayer && !activePlayer.isAI && (
+        <EmpireModal
+          state={gameState}
+          player={activePlayer}
+          onUpgradeBusiness={handleUpgradeBusiness}
+          onToggleCamouflage={handleToggleCamouflage}
+          onRetireEndless={handleRetireEndless}
+          onClose={() => setShowEmpire(false)}
+        />
+      )}
+
+      {showCampaign && gameState && activePlayer && !activePlayer.isAI && (
+        <CampaignModal
+          state={gameState}
+          player={activePlayer}
+          onFightBoss={(chapter) => {
+            setShowCampaign(false);
+            setPendingBossChapter(chapter);
+          }}
+          onClose={() => setShowCampaign(false)}
+        />
+      )}
+
+      {pendingBossChapter && gameState && activePlayer && (
+        <TaskDifficultyModal
+          title={`Kapitel-${pendingBossChapter.chapter}-Boss: ${pendingBossChapter.bossName}`}
+          subtitle={pendingBossChapter.title}
+          rewardPreview={`100%-Belohnung: ${formatMoney(pendingBossChapter.rewardCash)} & +${pendingBossChapter.rewardPoints} Pkt.`}
+          onCancel={() => setPendingBossChapter(null)}
+          onSelect={(difficulty) => {
+            const ch = pendingBossChapter;
+            setPendingBossChapter(null);
+            const statMult = difficulty === 'easy' ? 0.78 : difficulty === 'medium' ? 0.9 : 1;
+            const bossHp = Math.round(ch.bossHp * statMult);
+            const bossPower = Math.max(10, Math.round(ch.bossPower * statMult));
+            const enemy: CombatEnemy = {
+              name: ch.bossName,
+              type: ch.chapter === 5 ? 'police' : 'rival',
+              hp: bossHp,
+              maxHp: bossHp,
+              power: bossPower,
+              count: 1,
+              rewardCash: scaleReward(ch.rewardCash, difficulty, 10),
+              rewardPoints: scaleReward(ch.rewardPoints, difficulty),
+              wantedGain: ch.wantedGain,
+              onWinAction: 'campaign_boss',
+              campaignChapter: ch.chapter,
+            };
+            sidAudio.siren();
+            setGameState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    activeCombat: {
+                      enemy,
+                      playerCover: false,
+                      round: 1,
+                      log: [
+                        `KAPITEL ${ch.chapter} FINALE: ${ch.bossName} tritt dir entgegen!`,
+                      ],
+                      finished: false,
+                    },
+                  }
+                : prev
+            );
+          }}
+        />
+      )}
+
+      {showHallOfFame && <HallOfFameModal onClose={() => setShowHallOfFame(false)} />}
+
+      {barBoardLoc && gameState && activePlayer && !activePlayer.isAI && (
+        <BarJobBoardModal
+          barLocationId={barBoardLoc}
+          player={activePlayer}
+          offers={gameState.barJobBoard ?? []}
+          onAcceptOffer={(offer) => {
+            const barId = barBoardLoc;
+            setBarBoardLoc(null);
+            setPendingBarOffer({ offer, barId });
+          }}
+          onTurnInJob={(job: ActiveBarJob) => {
+            const bonusCash =
+              Math.round((job.rewardCash * BAR_RETURN_BONUS_MULT) / 10) * 10;
+            const bonusPts = Math.round(job.rewardPoints * 1.15);
+            sidAudio.cash();
+            setGameState((prev) => {
+              if (!prev) return prev;
+              const p = prev.players[prev.currentPlayerIndex];
+              const updated: Player = {
+                ...p,
+                cash: p.cash + bonusCash,
+                points: p.points + bonusPts,
+                crimesCommitted: p.crimesCommitted + 1,
+                barTrust: (p.barTrust ?? 0) + 2,
+                barJobsCompleted: (p.barJobsCompleted ?? 0) + 1,
+                activeBarJobs: (p.activeBarJobs ?? []).filter((j) => j.uid !== job.uid),
+              };
+              const r1 = advanceContracts(updated, { type: 'earn_cash', amount: bonusCash });
+              const r2 = advanceContracts(r1.player, { type: 'commit_crimes', count: 1 });
+              if (r1.completed.length + r2.completed.length > 0) sidAudio.contractDone();
+              const next: GameState = {
+                ...prev,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? r2.player : pl
+                ),
+              };
+              return addLog(
+                next,
+                `BAR-ABGABE (+25% BONUS): ${p.name} kassiert ${formatMoney(bonusCash)} & +${bonusPts} Pkt. für „${job.title}“ (+2 Wirt-Vertrauen)!`,
+                'good'
+              );
+            });
+          }}
+          onAbandonJob={(jobUid) => {
+            sidAudio.error();
+            setGameState((prev) => {
+              if (!prev) return prev;
+              const p = prev.players[prev.currentPlayerIndex];
+              const job = (p.activeBarJobs ?? []).find((j) => j.uid === jobUid);
+              const updated: Player = {
+                ...p,
+                barTrust: Math.max(0, (p.barTrust ?? 0) - 1),
+                activeBarJobs: (p.activeBarJobs ?? []).filter((j) => j.uid !== jobUid),
+              };
+              const next: GameState = {
+                ...prev,
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? updated : pl
+                ),
+              };
+              return addLog(
+                next,
+                `BAR-AUFTRAG ABGEBROCHEN: „${job?.title ?? 'Auftrag'}“ (-1 Wirt-Vertrauen).`,
+                'warn'
+              );
+            });
+          }}
+          onClose={() => {
+            const loc = barBoardLoc;
+            setBarBoardLoc(null);
+            setGameState((p) => (p ? { ...p, activeLocation: loc } : p));
+          }}
+        />
+      )}
+
+      {pendingBarOffer && gameState && activePlayer && (
+        <TaskDifficultyModal
+          title={`Bar-Auftrag: ${pendingBarOffer.offer.title}`}
+          subtitle={`Route: ${pendingBarOffer.offer.stages
+            .map((st) => LOCATIONS[st.locationId].shortName)
+            .join(' → ')} · Frist: ${pendingBarOffer.offer.turnsLimit} Rd.`}
+          rewardPreview={`100%-Prämie (inkl. Vertrauens-Bonus): ${formatMoney(
+            Math.round(
+              (pendingBarOffer.offer.rewardCash *
+                getBarTrustTier(activePlayer.barTrust ?? 0).rewardMult) /
+                10
+            ) * 10
+          )} · +25% bei Rückkehr in Bar`}
+          onCancel={() => {
+            const barId = pendingBarOffer.barId;
+            setPendingBarOffer(null);
+            setBarBoardLoc(barId);
+          }}
+          onSelect={(difficulty) => {
+            const { offer, barId } = pendingBarOffer;
+            setPendingBarOffer(null);
+            sidAudio.fanfare();
+            setGameState((prev) => {
+              if (!prev) return prev;
+              const p = prev.players[prev.currentPlayerIndex];
+              if ((p.activeBarJobs?.length ?? 0) >= MAX_ACTIVE_BAR_JOBS) return prev;
+              const accepted = acceptBarJobOffer(offer, difficulty, barId, p.barTrust ?? 0);
+              const updated: Player = {
+                ...p,
+                activeBarJobs: [...(p.activeBarJobs ?? []), accepted],
+              };
+              const next: GameState = {
+                ...prev,
+                barJobBoard: (prev.barJobBoard ?? []).filter((o) => o.uid !== offer.uid),
+                players: prev.players.map((pl, i) =>
+                  i === prev.currentPlayerIndex ? updated : pl
+                ),
+              };
+              return addLog(
+                next,
+                `BAR-AUFTRAG ANGENOMMEN: ${p.name} übernimmt „${accepted.title}“ → Ziel: ${
+                  LOCATIONS[accepted.stages[0].locationId].shortName
+                } (${formatMoney(accepted.rewardCash)}, ${accepted.turnsLeft} Rd.).`,
+                'info'
+              );
+            });
+          }}
+        />
+      )}
+
+      {/* Endgame-Wahl: Sieg feiern vs. Endlos-Imperium */}
+      {gameState && gameState.endlessChoicePending && (
+        <div
+          className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto overscroll-contain bg-black/85 flex items-start sm:items-center justify-center p-2 pt-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sieg erreicht"
+        >
+          <div className="w-full max-w-lg bg-[#000000] border-4 border-[#EDF171] p-5 flex flex-col gap-4 text-center">
+            <div className="font-c64 text-sm sm:text-base text-[#EDF171]">
+              ★ CHICAGO EROBERT! ★
+            </div>
+            <p className="font-term text-sm text-white leading-relaxed">
+              {gameState.endlessChoicePending.reason}
+            </p>
+            <p className="font-term text-xs text-[#B2B2B2] leading-relaxed">
+              Willst du deinen Sieg jetzt in der <strong className="text-[#EDF171]">Hall of Fame</strong> verewigen
+              oder im <strong className="text-[#75CEC8]">Endlos-Imperium</strong> ohne Zeitlimit
+              weiterspielen (inkl. FBI-/Steuer-Razzien alle 3 Runden)?
+            </p>
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  sidAudio.fanfare();
+                  setGameState((prev) => {
+                    if (!prev || !prev.endlessChoicePending) return prev;
+                    return {
+                      ...prev,
+                      phase: 'GAME_OVER',
+                      winnerId: prev.endlessChoicePending.winnerId,
+                      winReason: prev.endlessChoicePending.reason,
+                      endlessChoicePending: null,
+                    };
+                  });
+                }}
+                className="w-full min-h-[48px] px-4 py-3 bg-[#EDF171] hover:bg-white text-black font-c64 text-[11px] border-2 border-white cursor-pointer"
+              >
+                SIEG FEIERN (HALL OF FAME)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  markScenarioCompleted(gameState.scenarioId ?? 'classic');
+                  tryUnlockTrophy('endless_mogul');
+                  setGameState((prev) => {
+                    if (!prev) return prev;
+                    const next: GameState = {
+                      ...prev,
+                      endlessMode: true,
+                      endYear: null,
+                      endlessChoicePending: null,
+                    };
+                    return addLog(
+                      next,
+                      'ENDLOS-IMPERIUM GESTARTET! Kein Zeitlimit mehr — alle 3 Runden drohen FBI-/Steuer-Razzien. Ruhestand jederzeit über „Imperium“.',
+                      'news'
+                    );
+                  });
+                }}
+                className="w-full min-h-[48px] px-4 py-3 bg-[#2E2C9B] hover:bg-[#706DEB] text-white font-c64 text-[11px] border-2 border-[#75CEC8] cursor-pointer"
+              >
+                ENDLOS-IMPERIUM WEITERSPIELEN
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Trophäen-Toast */}
+      {trophyToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-[calc(0.75rem+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[60] bg-[#0D2310] border-2 border-[#EDF171] px-4 py-2.5 shadow-lg flex items-center gap-3 max-w-[92vw]"
+        >
+          <span className="text-xl shrink-0">{trophyToast.icon}</span>
+          <div className="min-w-0">
+            <div className="font-c64 text-[9px] text-[#A9FF9F]">TROPHÄE FREIGESCHALTET!</div>
+            <div className="font-term text-xs font-bold text-[#EDF171] truncate">
+              {trophyToast.name} — <span className="text-white font-normal">{trophyToast.desc}</span>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -11,6 +11,170 @@ export type TaskDifficulty = 'easy' | 'medium' | 'hard';
 
 export type PubJobKind = 'pour' | 'password' | 'count';
 
+export type BarJobCategory = 'courier' | 'smuggle' | 'extort' | 'sabotage';
+
+export type BarJobId =
+  | 'secret_envelope'
+  | 'bribe_case'
+  | 'vip_chauffeur'
+  | 'whisky_delivery'
+  | 'clinic_package'
+  | 'pawn_courier'
+  | 'debt_collect'
+  | 'intimidate_witness'
+  | 'weapons_escort'
+  | 'steal_police_file'
+  | 'fake_test_run'
+  | 'disguise_car';
+
+export type BarJobChoiceKind = 'debt' | 'witness' | 'police_file';
+export type BarJobRiskKind = 'police_control' | 'ambush';
+
+export interface BarJobStage {
+  locationId: LocationId;
+  actionLabel: string;
+  summaryText: string;
+}
+
+export interface BarJobTemplate {
+  id: BarJobId;
+  category: BarJobCategory;
+  title: string;
+  client: string;
+  description: string;
+  baseCash: number;
+  basePoints: number;
+  wantedGain: number;
+  wantedReduce?: number;
+  baseTurns: number;
+  minTrust: number;
+  requiresCar?: boolean;
+  bonusCarRepair?: number;
+  bonusLoanGrace?: number;
+  choiceKind?: BarJobChoiceKind;
+  riskCheck?: BarJobRiskKind;
+  buildStages: (pick: number) => BarJobStage[];
+}
+
+export interface BarJobOffer {
+  uid: string;
+  templateId: BarJobId;
+  category: BarJobCategory;
+  title: string;
+  client: string;
+  description: string;
+  stages: BarJobStage[];
+  rewardCash: number;
+  rewardPoints: number;
+  wantedGain: number;
+  wantedReduce?: number;
+  turnsLimit: number;
+  minTrust: number;
+  requiresCar?: boolean;
+  bonusCarRepair?: number;
+  bonusLoanGrace?: number;
+  choiceKind?: BarJobChoiceKind;
+  riskCheck?: BarJobRiskKind;
+}
+
+export interface ActiveBarJob extends BarJobOffer {
+  difficulty: TaskDifficulty;
+  pickupBar: 'pub_angel' | 'harbor_bar';
+  stageIndex: number;
+  turnsLeft: number;
+  status: 'active' | 'return_to_bar';
+}
+
+export type ScenarioId = 'classic' | 'ragged' | 'smuggler' | 'fbi_hunt';
+
+export interface ScenarioDef {
+  id: ScenarioId;
+  name: string;
+  badge: string;
+  description: string;
+  startCash: number;
+  startLoan: number;
+  startWanted: number;
+  startCarId: string | null;
+  startWhisky: number;
+  startEscalation: 1 | 2 | 3 | 4;
+  pointsMult: number;
+  lootMult: number;
+}
+
+export interface CampaignStats {
+  pubJobsDone: number;
+  boatRunsWon: number;
+  goodsTraded: number;
+  pressGradeBPlus: number;
+  fakeLaundered: number;
+  majorHeistsWon: number;
+  bossesDefeated: number;
+}
+
+export interface SupplyChainDef {
+  id: string;
+  name: string;
+  locations: LocationId[];
+  requireOwned: boolean;
+  monthlyBonusCash: number;
+  autoLaunderFake?: number;
+  bonusGoods?: Partial<Record<GoodId, number>>;
+  effectText: string;
+}
+
+export interface CampaignGoalStatus {
+  label: string;
+  done: boolean;
+  progress: string;
+}
+
+export interface CampaignChapterDef {
+  chapter: 1 | 2 | 3 | 4 | 5;
+  era: string;
+  title: string;
+  briefing: string;
+  bossName: string;
+  bossHp: number;
+  bossPower: number;
+  rewardCash: number;
+  rewardPoints: number;
+  wantedGain: number;
+  checkGoals: (player: Player, state: GameState) => CampaignGoalStatus[];
+}
+
+export interface TrophyDef {
+  id: string;
+  name: string;
+  icon: string;
+  desc: string;
+}
+
+export interface HallOfFameEntry {
+  id: string;
+  playerName: string;
+  scenarioName: string;
+  year: number;
+  rounds: number;
+  points: number;
+  netWorth: number;
+  rankTitle: string;
+  victory: boolean;
+  endless: boolean;
+  savedAt: string;
+}
+
+export interface MetaProfile {
+  hallOfFame: HallOfFameEntry[];
+  unlockedTrophies: Record<string, string>;
+  completedScenarios: ScenarioId[];
+  lifetimeStats: {
+    gamesFinished: number;
+    victories: number;
+    bestCash: number;
+  };
+}
+
 export type LocationId =
   | 'bank'
   | 'loanshark'
@@ -198,6 +362,11 @@ export interface Player {
   eliminatedMayor: boolean;
   crimesCommitted: number;
   shootoutsWon: number;
+  campaignChapter: number; // 1..5, 6 = alle abgeschlossen
+  campaignStats: CampaignStats;
+  activeBarJobs: ActiveBarJob[];
+  barTrust: number;
+  barJobsCompleted: number;
   alive: boolean;
   eliminatedReason?: string;
 }
@@ -206,6 +375,8 @@ export interface TerritoryControl {
   ownerId: number;
   type: 'protection' | 'owned';
   income: number;
+  level?: 1 | 2 | 3 | 4;
+  camouflaged?: boolean;
 }
 
 export interface MovingEntity {
@@ -277,7 +448,9 @@ export interface CombatEnemy {
     | 'extort_takeover'
     | 'police_escape'
     | 'rival_duel'
-    | 'turf_defend';
+    | 'turf_defend'
+    | 'campaign_boss';
+  campaignChapter?: number;
 }
 
 export interface CombatState {
@@ -413,12 +586,15 @@ export interface TurnSummaryData {
   monthLabel: string;
   incomeProtection: number;
   incomeProperty: number;
+  incomeSupplyChains?: number;
+  autoLaunderedClean?: number;
   accountantBonus: number;
   incomeInvestment: number;
   incomeBankInterest: number;
   expenseWages: number;
   expenseSpecialists: number;
   expenseLoanInterest: number;
+  fbiEndlessFine?: number;
   netChange: number;
   foreclosed: boolean;
   rankUp?: string;
@@ -430,6 +606,7 @@ export interface GameConfig {
   players: Array<{ name: string; isAI: boolean }>;
   endYear: number | null;
   difficulty: Difficulty;
+  scenarioId?: ScenarioId;
 }
 
 export interface GameState {
@@ -439,6 +616,9 @@ export interface GameState {
   month: number;
   endYear: number | null;
   difficulty: Difficulty;
+  scenarioId: ScenarioId;
+  endlessMode: boolean;
+  endlessChoicePending: { winnerId: number; reason: string } | null;
   currentPlayerIndex: number;
   players: Player[];
   territories: Partial<Record<LocationId, TerritoryControl>>;
@@ -474,6 +654,9 @@ export interface GameState {
   pubJobDoneThisTurn: boolean;
   pubJobBag: PubJobKind[];
   lastPubJobKind: PubJobKind | null;
+  barJobBoard: BarJobOffer[];
+  barJobBag: BarJobId[];
+  lastBarJobId: BarJobId | null;
 }
 
 export interface SaveSlotMeta {

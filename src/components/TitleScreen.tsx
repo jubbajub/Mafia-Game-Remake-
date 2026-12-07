@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sidAudio } from '../audio/sidAudio';
 import { drawTitleSkyline } from '../canvas/pixelArt';
 import { DEFAULT_RIVAL_NAMES, PLAYER_COLORS } from '../game/constants';
+import { isScenarioUnlocked, loadMetaProfile, SCENARIO_LIST } from '../game/meta';
 import { APP_VERSION, BUILD_DATE } from '../game/version';
-import type { Difficulty, GameConfig } from '../game/types';
+import type { Difficulty, GameConfig, ScenarioId } from '../game/types';
 
 interface TitleScreenProps {
   onStart: (config: GameConfig) => void;
   onOpenLoad: () => void;
   onOpenManual: () => void;
+  onOpenHallOfFame: () => void;
   hasSaves: boolean;
 }
 
@@ -16,6 +18,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStart,
   onOpenLoad,
   onOpenManual,
+  onOpenHallOfFame,
   hasSaves,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -28,6 +31,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   ]);
   const [endYear, setEndYear] = useState<number | null>(1935);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('classic');
+  const metaProfile = loadMetaProfile();
 
   useEffect(() => {
     let tick = 0;
@@ -48,10 +53,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const handleStart = () => {
     sidAudio.unlock();
     sidAudio.fanfare();
+    const safeScenarioId: ScenarioId = isScenarioUnlocked(scenarioId, metaProfile)
+      ? scenarioId
+      : 'classic';
     onStart({
       players: players.slice(0, playerCount),
       endYear,
       difficulty,
+      scenarioId: safeScenarioId,
     });
   };
 
@@ -165,6 +174,68 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               );
             })}
           </div>
+
+          {/* 4 Spezial-Szenarien */}
+          <div className="border-t border-[#2E2C9B] pt-3 flex flex-col gap-2">
+            <div className="font-c64 text-[11px] text-[#75CEC8]">SZENARIO WÄHLEN</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {SCENARIO_LIST.map((sc) => {
+                const unlocked = isScenarioUnlocked(sc.id, metaProfile);
+                const selected = unlocked && scenarioId === sc.id;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    disabled={!unlocked}
+                    onClick={() => {
+                      if (!unlocked) return;
+                      sidAudio.unlock();
+                      sidAudio.keyClick();
+                      setScenarioId(sc.id);
+                    }}
+                    className={`min-h-[44px] text-left p-2.5 border transition-colors flex flex-col gap-1 ${
+                      !unlocked
+                        ? 'bg-[#09090D] border-[#2C2C34] text-[#666666] opacity-70 cursor-not-allowed'
+                        : selected
+                        ? 'bg-[#1D1C08] border-[#EDF171] text-white cursor-pointer'
+                        : 'bg-black border-[#4A4A4A] text-[#B2B2B2] hover:border-[#75CEC8] cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={`font-c64 text-[9px] sm:text-[10px] ${
+                          !unlocked
+                            ? 'text-[#7B7B7B]'
+                            : selected
+                            ? 'text-[#EDF171]'
+                            : 'text-white'
+                        }`}
+                      >
+                        {!unlocked ? '🔒 ' : ''}
+                        {sc.name}
+                      </span>
+                      <span
+                        className={`font-term text-[9px] px-1 py-0.5 border font-bold shrink-0 ${
+                          !unlocked
+                            ? 'bg-black text-[#7B7B7B] border-[#3A3A44]'
+                            : selected
+                            ? 'bg-[#EDF171] text-black border-[#EDF171]'
+                            : 'bg-[#121226] text-[#75CEC8] border-[#2E2C9B]'
+                        }`}
+                      >
+                        {unlocked ? sc.badge : 'GESPERRT'}
+                      </span>
+                    </div>
+                    <span className="font-term text-[11px] leading-snug text-[#B2B2B2]">
+                      {unlocked
+                        ? sc.description
+                        : 'Freischaltung: Gewinne zuerst „Klassik 1925“ oder „Aus der Gosse“.'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Rechts: Regeln & Start */}
@@ -265,6 +336,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 ANLEITUNG
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                sidAudio.unlock();
+                sidAudio.keyClick();
+                onOpenHallOfFame();
+              }}
+              className="w-full min-h-[44px] bg-[#1A1A0E] text-[#EDF171] border border-[#EDF171] hover:bg-[#EDF171] hover:text-black font-term text-xs font-semibold px-3 py-2 cursor-pointer whitespace-nowrap"
+            >
+              ★ RUHMESHALLE &amp; TROPHÄEN
+            </button>
           </div>
         </div>
       </div>

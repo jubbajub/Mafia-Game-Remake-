@@ -27,7 +27,14 @@ import {
   hasUpgrade,
   randInt,
 } from '../game/engine';
+import {
+  BAR_JOB_CATEGORIES,
+  BAR_RETURN_BONUS_MULT,
+  getBarTrustTier,
+} from '../game/barJobs';
+import { getActiveSupplyChains } from '../game/meta';
 import type {
+  ActiveBarJob,
   CombatEnemy,
   GameState,
   GoodId,
@@ -53,6 +60,7 @@ interface LocationModalProps {
   onStartBoat: (depositCost: number) => void;
   onStartSniper: (rewardCash: number, rewardPoints: number, fallbackEnemy: CombatEnemy) => void;
   onStartPubJob: () => void;
+  onOpenBarBoard: (barId: 'pub_angel' | 'harbor_bar') => void;
   onOpenCasino: () => void;
   onTriggerArrest: (charge: string, baseSentence: number) => void;
 }
@@ -83,15 +91,264 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onStartBoat,
   onStartSniper,
   onStartPubJob,
+  onOpenBarBoard,
   onOpenCasino,
   onTriggerArrest,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; tone: 'good' | 'bad' | 'info' } | null>(null);
   const [amountInput, setAmountInput] = useState<string>('500');
+  const [completedJobChoiceUid, setCompletedJobChoiceUid] = useState<string | null>(null);
 
   const loc = LOCATIONS[locationId];
   const player = state.players[state.currentPlayerIndex];
+
+  const matchingBarJobs = (player.activeBarJobs ?? []).filter(
+    (j) => j.status === 'active' && j.stages[j.stageIndex]?.locationId === locationId
+  );
+  const readyReturnBarJobs = (player.activeBarJobs ?? []).filter(
+    (j) => j.status === 'return_to_bar'
+  );
+  const isBarHub = locationId === 'pub_angel' || locationId === 'harbor_bar';
+
+  const applyJobStageAdvance = (job: ActiveBarJob) => {
+    if (job.requiresCar && !player.carId) {
+      sidAudio.error();
+      showMsg('Für diesen Auftrag brauchst du ein eigenes Auto!', 'bad');
+      return;
+    }
+    const nextIdx = job.stageIndex + 1;
+    const nextStage = job.stages[nextIdx];
+    sidAudio.keyClick();
+    onUpdatePlayer(
+      (p) => ({
+        ...p,
+        activeBarJobs: (p.activeBarJobs ?? []).map((j) =>
+          j.uid === job.uid ? { ...j, stageIndex: nextIdx } : j
+        ),
+      }),
+      `BAR-AUFTRAG (${job.title}): Etappe erledigt — weiter zu ${LOCATIONS[nextStage.locationId].shortName}!`,
+      'info'
+    );
+    showMsg(`Übernommen! Weiter zu: ${LOCATIONS[nextStage.locationId].name}.`, 'good');
+  };
+
+  const resolveFinalStageAttempt = (
+    job: ActiveBarJob,
+    mode: 'default' | 'talk' | 'threat' | 'force' | 'bribe' | 'stealth'
+  ) => {
+    if (job.requiresCar && !player.carId) {
+      sidAudio.error();
+      showMsg('Für diesen Auftrag brauchst du ein eigenes Auto!', 'bad');
+      return;
+    }
+    const diffRisk = job.difficulty === 'easy' ? 0.5 : job.difficulty === 'medium' ? 0.78 : 1.0;
+
+    if (mode === 'bribe') {
+      const cost = job.choiceKind === 'police_file' ? 150 : 120;
+      if (player.cash < cost) {
+        sidAudio.error();
+        showMsg(`Nicht genug Bargeld (${formatMoney(cost)} nötig).`, 'bad');
+        return;
+      }
+      sidAudio.cash();
+      onUpdatePlayer(
+        (p) => ({ ...p, cash: Math.max(0, p.cash - cost) }),
+        `${player.name} schmiert Kontaktperson (${formatMoney(cost)}) für „${job.title}“.`,
+        'info'
+      );
+      setCompletedJobChoiceUid(job.uid);
+      showMsg('Diskret erledigt! Wähle jetzt Sofort-Kasse oder +25% Bar-Bonus.', 'good');
+      return;
+    }
+
+    if (mode === 'talk') {
+      const chance = Math.min(0.95, 0.72 + (hasSpecialist(player, 'lawyer') ? 0.18 : 0) + (job.difficulty === 'easy' ? 0.15 : 0));
+      if (Math.random() > chance) {
+        sidAudio.error();
+        onUpdatePlayer(
+          (p) => ({ ...p, wanted: Math.min(100, p.wanted + 3) }),
+          `Schuldner lacht ${player.name} aus — Versuch es härter!`,
+          'warn'
+        );
+        showMsg('Überreden gescheitert! Versuche „Drohen“ oder „Durchgreifen“.', 'bad');
+        return;
+      }
+      sidAudio.fanfare();
+      setCompletedJobChoiceUid(job.uid);
+      showMsg('Schuldner zahlt freiwillig! Wähle jetzt deine Auszahlung.', 'good');
+      return;
+    }
+
+    if (mode === 'threat') {
+      const powerBonus = getCombatPower(player) >= 24 ? 0.14 : 0;
+      const chance = Math.min(0.96, 0.8 + powerBonus + (job.difficulty === 'easy' ? 0.12 : 0));
+      if (Math.random() > chance) {
+        sidAudio.error();
+        onUpdatePlayer(
+          (p) => ({
+            ...p,
+            wanted: Math.min(100, p.wanted + 6),
+            hp: Math.max(15, p.hp - 8),
+          }),
+          `Handgemenge bei „${job.title}“ (-8 HP, +6% Fahndung).`,
+          'warn'
+        );
+        showMsg('Der Schuldner wehrt sich (-8 HP)! Greif hart durch.', 'bad');
+        return;
+      }
+      onUpdatePlayer(
+        (p) => ({ ...p, wanted: Math.min(100, p.wanted + 4) }),
+        `${player.name} setzt sich mit Drohung bei „${job.title}“ durch.`,
+        'info'
+      );
+      sidAudio.fanfare();
+      setCompletedJobChoiceUid(job.uid);
+      showMsg('Erfolg! Wähle jetzt Sofort-Kasse oder +25% Bar-Bonus.', 'good');
+      return;
+    }
+
+    if (mode === 'force') {
+      onUpdatePlayer(
+        (p) => ({
+          ...p,
+          wanted: Math.min(100, p.wanted + 9),
+          hp: Math.max(15, p.hp - (getCombatPower(p) >= 26 ? 4 : 10)),
+        }),
+        `${player.name} greift bei „${job.title}“ hart durch (+9% Fahndung).`,
+        'warn'
+      );
+      sidAudio.fanfare();
+      setCompletedJobChoiceUid(job.uid);
+      showMsg('Geld gesichert! Wähle jetzt Sofort-Kasse oder +25% Bar-Bonus.', 'good');
+      return;
+    }
+
+    if (mode === 'stealth') {
+      const hasSc = hasSpecialist(player, 'safecracker');
+      const failChance = Math.max(0.08, (0.34 - (hasSc ? 0.14 : 0)) * diffRisk);
+      if (Math.random() < failChance) {
+        sidAudio.siren();
+        onUpdatePlayer(
+          (p) => ({ ...p, wanted: Math.min(100, p.wanted + 12), hp: Math.max(15, p.hp - 10) }),
+          `ALARM bei „${job.title}“! ${player.name} entkommt knapp mit der Akte (+12% Fahndung).`,
+          'warn'
+        );
+        setCompletedJobChoiceUid(job.uid);
+        showMsg('Knapp entkommen (-10 HP, +12% Fahndung), aber Akte gesichert!', 'info');
+        return;
+      }
+      sidAudio.fanfare();
+      setCompletedJobChoiceUid(job.uid);
+      showMsg('Lautlos beschafft! Wähle jetzt Sofort-Kasse oder +25% Bar-Bonus.', 'good');
+      return;
+    }
+
+    // Standard-Abschluss inkl. optionalem Risiko-Check
+    let riskMsg = '';
+    if (job.riskCheck === 'police_control' && player.wanted >= 28) {
+      const controlChance = Math.min(0.65, ((player.wanted - 20) / 100) * diffRisk);
+      if (Math.random() < controlChance) {
+        const fine = Math.min(player.cash, 90);
+        onUpdatePlayer(
+          (p) => ({ ...p, cash: Math.max(0, p.cash - fine), wanted: Math.min(100, p.wanted + 5) }),
+          `Polizei-Kontrolle bei „${job.title}“: $${fine} Schmiergeld gezahlt.`,
+          'warn'
+        );
+        riskMsg = ` (Kontrolle unterwegs: -$${fine})`;
+      }
+    } else if (job.riskCheck === 'ambush') {
+      const ambushChance = 0.42 * diffRisk;
+      if (Math.random() < ambushChance && getCombatPower(player) < 30) {
+        const dmg = Math.round(12 * diffRisk);
+        onUpdatePlayer(
+          (p) => ({ ...p, hp: Math.max(15, p.hp - dmg) }),
+          `Hinterhalt bei „${job.title}“! ${player.name} schlägt sich durch (-${dmg} HP).`,
+          'warn'
+        );
+        riskMsg = ` (Rivalen-Hinterhalt: -${dmg} HP)`;
+      }
+    }
+
+    sidAudio.fanfare();
+    setCompletedJobChoiceUid(job.uid);
+    showMsg(`Auftrag erfüllt!${riskMsg} Sofort kassieren oder in die Bar melden (+25%)?`, 'good');
+  };
+
+  const finalizeBarJob = (job: ActiveBarJob, returnToBar: boolean) => {
+    setCompletedJobChoiceUid(null);
+    if (returnToBar) {
+      sidAudio.keyClick();
+      onUpdatePlayer(
+        (p) => {
+          const nextWanted = Math.max(
+            0,
+            Math.min(100, p.wanted + job.wantedGain - (job.wantedReduce ?? 0))
+          );
+          return {
+            ...p,
+            wanted: nextWanted,
+            carCondition:
+              job.bonusCarRepair && p.carId
+                ? Math.min(100, p.carCondition + job.bonusCarRepair)
+                : p.carCondition,
+            loanRoundsLeft:
+              job.bonusLoanGrace && p.loanAmount > 0
+                ? p.loanRoundsLeft + job.bonusLoanGrace
+                : p.loanRoundsLeft,
+            activeBarJobs: (p.activeBarJobs ?? []).map((j) =>
+              j.uid === job.uid ? { ...j, status: 'return_to_bar' as const } : j
+            ),
+          };
+        },
+        `BAR-AUFTRAG „${job.title}“ erledigt! Melde dich in ${LOCATIONS[job.pickupBar].shortName} für +25% Bonus.`,
+        'good'
+      );
+      showMsg(
+        `Zurück zu ${LOCATIONS[job.pickupBar].name} für +25% Trinkgeld! (Grüner ✓-Marker auf Karte)`,
+        'good'
+      );
+      return;
+    }
+
+    sidAudio.cash();
+    onUpdatePlayer(
+      (p) => {
+        const nextWanted = Math.max(
+          0,
+          Math.min(100, p.wanted + job.wantedGain - (job.wantedReduce ?? 0))
+        );
+        const updated: Player = {
+          ...p,
+          cash: p.cash + job.rewardCash,
+          points: p.points + job.rewardPoints,
+          wanted: nextWanted,
+          crimesCommitted: p.crimesCommitted + 1,
+          barTrust: (p.barTrust ?? 0) + 1,
+          barJobsCompleted: (p.barJobsCompleted ?? 0) + 1,
+          carCondition:
+            job.bonusCarRepair && p.carId
+              ? Math.min(100, p.carCondition + job.bonusCarRepair)
+              : p.carCondition,
+          loanRoundsLeft:
+            job.bonusLoanGrace && p.loanAmount > 0
+              ? p.loanRoundsLeft + job.bonusLoanGrace
+              : p.loanRoundsLeft,
+          activeBarJobs: (p.activeBarJobs ?? []).filter((j) => j.uid !== job.uid),
+        };
+        const r1 = advanceContracts(updated, { type: 'earn_cash', amount: job.rewardCash });
+        const r2 = advanceContracts(r1.player, { type: 'commit_crimes', count: 1 });
+        if (r1.completed.length + r2.completed.length > 0) sidAudio.contractDone();
+        return r2.player;
+      },
+      `BAR-AUFTRAG ERLEDIGT: ${player.name} kassiert ${formatMoney(job.rewardCash)} & +${job.rewardPoints} Pkt. für „${job.title}“ (+1 Wirt-Vertrauen).`,
+      'good'
+    );
+    showMsg(
+      `+${formatMoney(job.rewardCash)} & +${job.rewardPoints} Pkt. kassiert! (+1 Wirt-Vertrauen)`,
+      'good'
+    );
+  };
   const rank = getRank(player.points);
   const car = getCar(player.carId);
   const weapon = getWeapon(player.weaponId);
@@ -145,13 +402,19 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     return q.buy;
   };
 
+  const hasProhibitionChain = getActiveSupplyChains(state.territories, player.id).some(
+    (c) => c.id === 'prohibition'
+  );
+
   const getSellPrice = (id: GoodId) => {
     const q = state.market.goods[id];
-    if (id === 'whisky' && locationId === 'casino') return Math.round(q.sell * 1.15);
-    if (id === 'cigars' && locationId === 'casino') return Math.round(q.sell * 1.1);
-    if (id === 'silk' && locationId === 'jeweler') return Math.round(q.sell * 1.12);
-    if (id === 'morphine' && locationId === 'forger') return Math.round(q.sell * 1.12);
-    return q.sell;
+    let price = q.sell;
+    if (id === 'whisky' && locationId === 'casino') price = Math.round(price * 1.15);
+    if (id === 'whisky' && hasProhibitionChain) price = Math.round(price * 1.2);
+    if (id === 'cigars' && locationId === 'casino') price = Math.round(price * 1.1);
+    if (id === 'silk' && locationId === 'jeweler') price = Math.round(price * 1.12);
+    if (id === 'morphine' && locationId === 'forger') price = Math.round(price * 1.12);
+    return price;
   };
 
   const handleBuyGood = (id: GoodId, qty: number) => {
@@ -181,6 +444,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           goods: nextGoods,
           booze: nextGoods.whisky,
           wanted: Math.min(100, p.wanted + extraWanted),
+          campaignStats: {
+            ...p.campaignStats,
+            goodsTraded: (p.campaignStats?.goodsTraded ?? 0) + actual,
+          },
         };
       },
       `${player.name} lädt ${actual} ${def.shortName} für ${formatMoney(cost)}.`,
@@ -213,6 +480,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           points: p.points + pts,
           wanted: Math.min(100, p.wanted + wantedGain),
           crimesCommitted: p.crimesCommitted + 1,
+          campaignStats: {
+            ...p.campaignStats,
+            goodsTraded: (p.campaignStats?.goodsTraded ?? 0) + qty,
+          },
         };
         const r1 = advanceContracts(np, { type: 'sell_goods', good: id, qty });
         const r2 = advanceContracts(r1.player, { type: 'earn_cash', amount: rev });
@@ -453,6 +724,168 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         )}
 
         {/* Orts-Inhalt */}
+        {(matchingBarJobs.length > 0 || (isBarHub && readyReturnBarJobs.length > 0)) && (
+          <div className="px-4 pt-3 flex flex-col gap-2">
+            {isBarHub && readyReturnBarJobs.length > 0 && (
+              <div className="bg-[#0D2310] border-2 border-[#A9FF9F] p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="font-term text-xs text-[#A9FF9F]">
+                  <strong>✓ {readyReturnBarJobs.length} Bar-Auftrag/-Aufträge abgabebereit!</strong>{' '}
+                  Hol dir dein +25% Wirt-Trinkgeld am Auftragsbrett.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    onOpenBarBoard(locationId as 'pub_angel' | 'harbor_bar');
+                  }}
+                  className="min-h-[40px] px-3 py-1.5 bg-[#A9FF9F] hover:bg-white text-black font-c64 text-[10px] border border-white cursor-pointer"
+                >
+                  ZUM BRETT
+                </button>
+              </div>
+            )}
+
+            {matchingBarJobs.map((job) => {
+              const cat = BAR_JOB_CATEGORIES[job.category];
+              const stage = job.stages[job.stageIndex];
+              const isFinal = job.stageIndex >= job.stages.length - 1;
+              const waitingPayout = completedJobChoiceUid === job.uid;
+              const barBonusCash =
+                Math.round((job.rewardCash * BAR_RETURN_BONUS_MULT) / 10) * 10;
+
+              return (
+                <div
+                  key={job.uid}
+                  className="bg-[#1D1C08] border-2 border-[#EDF171] p-3 flex flex-col gap-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="font-term text-[10px] px-1.5 py-0.5 border font-bold"
+                        style={{
+                          color: cat.color,
+                          borderColor: cat.color,
+                          backgroundColor: cat.bg,
+                        }}
+                      >
+                        ★ {cat.label}
+                      </span>
+                      <span className="font-c64 text-[11px] text-[#EDF171]">{job.title}</span>
+                    </div>
+                    <span className="font-term text-[11px] text-[#75CEC8] tabular-nums">
+                      Etappe {job.stageIndex + 1}/{job.stages.length} · {job.turnsLeft} Rd.
+                    </span>
+                  </div>
+                  <div className="font-term text-xs text-white">{stage.actionLabel}</div>
+
+                  {!isFinal ? (
+                    <button
+                      type="button"
+                      onClick={() => applyJobStageAdvance(job)}
+                      className="w-full min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white cursor-pointer"
+                    >
+                      ÜBERNEHMEN → WEITER ZU{' '}
+                      {LOCATIONS[job.stages[job.stageIndex + 1].locationId].shortName.toUpperCase()}
+                    </button>
+                  ) : waitingPayout ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => finalizeBarJob(job, false)}
+                        className="min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white cursor-pointer"
+                      >
+                        SOFORT: {formatMoney(job.rewardCash)} (+1 Vertr.)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => finalizeBarJob(job, true)}
+                        className="min-h-[44px] px-3 py-2 bg-[#0D2310] hover:bg-[#56AC4D] text-[#A9FF9F] hover:text-black font-c64 text-[10px] border border-[#A9FF9F] cursor-pointer"
+                      >
+                        IN BAR (+25%): {formatMoney(barBonusCash)} (+2 Vertr.)
+                      </button>
+                    </div>
+                  ) : job.choiceKind === 'debt' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => resolveFinalStageAttempt(job, 'talk')}
+                        className="min-h-[44px] px-2.5 py-2 bg-[#2E2C9B] hover:bg-[#706DEB] text-white font-term text-xs font-semibold border border-[#75CEC8] cursor-pointer"
+                      >
+                        Überreden (0% Fahnd.)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => resolveFinalStageAttempt(job, 'threat')}
+                        className="min-h-[44px] px-2.5 py-2 bg-[#3A2C0A] hover:bg-[#EDF171] text-[#EDF171] hover:text-black font-term text-xs font-semibold border border-[#EDF171] cursor-pointer"
+                      >
+                        Drohen (+4% Fahnd.)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => resolveFinalStageAttempt(job, 'force')}
+                        className="min-h-[44px] px-2.5 py-2 bg-[#813338] hover:bg-[#C46C71] text-white hover:text-black font-term text-xs font-semibold border border-[#C46C71] cursor-pointer"
+                      >
+                        Durchgreifen (sicher)
+                      </button>
+                    </div>
+                  ) : job.choiceKind === 'witness' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => resolveFinalStageAttempt(job, 'threat')}
+                        className="min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-term text-xs font-semibold border border-white cursor-pointer"
+                      >
+                        Einschüchtern (+4% Fahnd.)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={player.cash < 120}
+                        onClick={() => resolveFinalStageAttempt(job, 'bribe')}
+                        className={`min-h-[44px] px-3 py-2 font-term text-xs font-semibold border ${
+                          player.cash >= 120
+                            ? 'bg-[#2E2C9B] hover:bg-[#706DEB] text-white border-[#75CEC8] cursor-pointer'
+                            : 'bg-black text-[#666] border-[#444] cursor-not-allowed'
+                        }`}
+                      >
+                        Schweigegeld ($120 · sicher)
+                      </button>
+                    </div>
+                  ) : job.choiceKind === 'police_file' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => resolveFinalStageAttempt(job, 'stealth')}
+                        className="min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-term text-xs font-semibold border border-white cursor-pointer"
+                      >
+                        Schleichen (Safeknacker-Bonus)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={player.cash < 150}
+                        onClick={() => resolveFinalStageAttempt(job, 'bribe')}
+                        className={`min-h-[44px] px-3 py-2 font-term text-xs font-semibold border ${
+                          player.cash >= 150
+                            ? 'bg-[#2E2C9B] hover:bg-[#706DEB] text-white border-[#75CEC8] cursor-pointer'
+                            : 'bg-black text-[#666] border-[#444] cursor-not-allowed'
+                        }`}
+                      >
+                        Beamten bestechen ($150 · sicher)
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => resolveFinalStageAttempt(job, 'default')}
+                      className="w-full min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white cursor-pointer"
+                    >
+                      AUFTRAG ERFÜLLEN ({formatMoney(job.rewardCash)} / +{job.rewardPoints} Pkt.)
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-3 font-term text-sm">
           {/* === SCHWARZMARKT-KAUF (falls Ort Waren anbietet) === */}
           {buyableGoods.length > 0 && (
@@ -973,6 +1406,36 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {/* === KNEIPE BLAUER ENGEL (Bande + SPEZIALISTEN!) === */}
           {locationId === 'pub_angel' && (
             <>
+              <div className="bg-[#1D1C08] border-2 border-[#EDF171] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs">
+                  <div className="font-c64 text-[10px] text-[#EDF171]">
+                    ★ HINTERZIMMER-AUFTRAGSBRETT
+                  </div>
+                  <div className="text-[#CCCCCC] mt-0.5">
+                    {state.barJobBoard?.length ?? 0} Monats-Aufträge frei · Vertrauensstufe:{' '}
+                    <strong style={{ color: getBarTrustTier(player.barTrust ?? 0).color }}>
+                      {getBarTrustTier(player.barTrust ?? 0).label}
+                    </strong>
+                    {readyReturnBarJobs.length > 0 && (
+                      <span className="text-[#A9FF9F]">
+                        {' '}
+                        · {readyReturnBarJobs.length} abgabebereit (+25%)
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    onOpenBarBoard('pub_angel');
+                  }}
+                  className="min-h-[44px] px-3.5 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white shrink-0 cursor-pointer"
+                >
+                  AUFTRÄGE ({state.barJobBoard?.length ?? 0})
+                </button>
+              </div>
+
               <div className="text-xs text-[#75CEC8] font-semibold">
                 SPEZIALISTEN ANHEUERN (Einzigartige Crew-Boni)
               </div>
@@ -1105,6 +1568,33 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {/* === HAFEN-DESTILLE: SCHMUGGEL-BOOT === */}
           {locationId === 'harbor_bar' && (
             <div className="flex flex-col gap-2">
+              <div className="bg-[#1D1C08] border-2 border-[#EDF171] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs">
+                  <div className="font-c64 text-[10px] text-[#EDF171]">
+                    ★ HAFENBAR-AUFTRAGSBRETT
+                  </div>
+                  <div className="text-[#CCCCCC] mt-0.5">
+                    {state.barJobBoard?.length ?? 0} Stadt-Aufträge abholbar ·{' '}
+                    {readyReturnBarJobs.length > 0 ? (
+                      <span className="text-[#A9FF9F]">
+                        {readyReturnBarJobs.length} abgabebereit (+25% Bonus)
+                      </span>
+                    ) : (
+                      <span>Vertrauen: {getBarTrustTier(player.barTrust ?? 0).label}</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sidAudio.keyClick();
+                    onOpenBarBoard('harbor_bar');
+                  }}
+                  className="min-h-[44px] px-3.5 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white shrink-0 cursor-pointer"
+                >
+                  AUFTRÄGE ({state.barJobBoard?.length ?? 0})
+                </button>
+              </div>
               <div className="bg-black border border-[#4A4A4A] p-3 text-xs text-[#75CEC8]">
                 <strong className="text-[#EDF171]">LAKE MICHIGAN NACHTFAHRT:</strong> Schleich mit dem
                 Motorboot an Suchscheinwerfern der Küstenwache vorbei und hole Whisky &amp; Zigarren
@@ -1366,6 +1856,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                           points: p.points + 85,
                           wanted: Math.min(100, p.wanted + 9),
                           crimesCommitted: p.crimesCommitted + 1,
+                          campaignStats: {
+                            ...p.campaignStats,
+                            fakeLaundered: (p.campaignStats?.fakeLaundered ?? 0) + batch,
+                          },
                         };
                         return advanceContracts(base, { type: 'earn_cash', amount: clean }).player;
                       },

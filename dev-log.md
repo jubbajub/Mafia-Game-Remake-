@@ -86,7 +86,31 @@
   - Generische `drawFromShuffleBag()`-Funktion in `src/game/engine.ts` inkl. persistiertem `pubJobBag` & `lastPubJobKind` (inkl. Save-Migration). Bei Abbruch vor Spielstart wird das gezogene Spiel wieder nach vorn gelegt (kein Reroll-Exploit).
   - `APP_VERSION` in `src/game/version.ts` auf `1.04` erhöht.
 
+## [2026-12-07] v1.05 — Langzeit-Modell „Chicago Dynasty“
+- **Anfrage:** Langfristiges Motivationsmodell gegen Langeweile (bestätigt: ausbaubares Imperium & Lieferketten, mehrteilige Story-Kampagne mit Bossen, Hall of Fame / Trophäen / Spezial-Szenarien lokal im Browser, Endgame-Wahl zwischen Sieg und Endlos-Imperium).
+- **Umsetzung:**
+  - **Meta-System (`src/game/meta.ts`):** Lokaler Browser-Speicher (`c64_mafia_1986_meta_v1`, unabhängig von den 3 Disketten-Slots) für Top-10 Hall of Fame, Lifetime-Statistiken, **14 Trophäen** mit Toast-Benachrichtigung sowie **4 Spezial-Szenarien** (*Klassik 1925*, *Aus der Gosse*, *Schmuggel-Baron*, *FBI-Großfahndung*).
+  - **Imperium & 3 Lieferketten (`EmpireModal.tsx` & `engine.ts`):** Gekaufte Betriebe sind auf **Stufe 1–4** (*Hinterhof* → *Etabliert* → *Syndikat-Zentrale* → *Monopol*) ausbaubar (bis 2,6× Einnahmen + monatlicher Ruf) plus optionale **Tarn-Fassade** (-3% Fahndung/Mon. & Razzia-Schutz). 3 aktive Lieferketten-Synergien (*Prohibition-Kette* +$480 & +20% Whisky-Absatzbonus, *Geldwäsche-Kette* Auto-Wäsche bis $600 zu 85%, *Luxus-Lieferkette* +$420 & Gratis-Waren).
+  - **5-Kapitel-Story-Kampagne (`CampaignModal.tsx`):** 5 Epochen (1925–1932) mit je 3 Meilensteinen und freischaltbarem **Kapitel-Boss-Duell** inkl. 3-Stufen-Schwierigkeitswahl (33% / 66% / 100% Belohnung).
+  - **Hall of Fame & Trophäen (`HallOfFameModal.tsx` & `TitleScreen.tsx`):** Zugriff direkt im Startbildschirm und in der Spiel-Kopfzeile; Szenario-Auswahl im Startbildschirm.
+  - **Endgame-Wahl & Endlos-Imperium:** Bei Sieg eines menschlichen Spielers erscheint die Wahl **„Sieg feiern (Hall of Fame)“** oder **„Endlos-Imperium weiterspielen“** (ohne Zeitlimit, mit FBI-/Steuer-Razzien alle 3 Runden und manuellem Ruhestand im Imperium-Modal). Rückwärtskompatible Save-Migration in `engine.ts`.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.05` erhöht.
 
+## [2026-12-07] v1.06 — Szenario-Freischaltung (Schmuggel-Baron & FBI-Großfahndung)
+- **Anfrage:** Die Szenarien *Schmuggel-Baron* und *FBI-Großfahndung* erst freischalten, nachdem eines der ersten beiden Szenarien (*Klassik 1925* oder *Aus der Gosse*) erfolgreich durchgespielt wurde.
+- **Umsetzung:**
+  - `MetaProfile` (`src/game/types.ts`) um `completedScenarios: ScenarioId[]` erweitert (rückwärtskompatible Migration aus bestehenden Hall-of-Fame-Siegen in `loadMetaProfile()`).
+  - `isScenarioUnlocked()` und `markScenarioCompleted()` in `src/game/meta.ts` ergänzt; `recordHallOfFameRun()` und der Übergang ins Endlos-Imperium (`App.tsx`) markieren das gewonnene Szenario sofort als abgeschlossen.
+  - `TitleScreen.tsx` sperrt `smuggler` und `fbi_hunt` visuell (`🔒` + `GESPERRT`-Badge + Freischalt-Hinweis, `disabled`) und sichert `handleStart()` gegen ungültige Auswahl ab.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.06` erhöht.
 
+## [2026-12-07] v1.07 — Bar-Auftragsbrett & 12 Stadt-Aufträge
+- **Anfrage:** Aufträge in der Bar abholen und an anderen Orten in der Stadt erfüllen — alle 12 vorgeschlagenen Aufträge inkl. Zusatzsystemen umsetzen.
+- **Umsetzung:**
+  - **12 Bar-Aufträge (`src/game/barJobs.ts`):** *Geheimes Kuvert*, *Bestechungs-Koffer*, *VIP-Chauffeur*, *Sonderlieferung Whisky*, *Klinik-Paket*, *Pfand-Kurier*, *Schulden eintreiben*, *Zeugen einschüchtern*, *Waffen-Eskorte*, *Polizei-Akte stehlen*, *Blüten-Testlauf* und *Fluchtwagen tarnen* (1- und 2-Stationen-Ketten, Taktik-Entscheidungen vor Ort, Risiko-Checks & Spezialboni wie Fahndungssenkung, Auto-Reparatur, Kreditfrist).
+  - **Auftragsbrett (`BarJobBoardModal.tsx`):** Abholbar im **Blauen Engel** und in der **Hafen-Destille**; monatliche Rotation von 4 frischen Angeboten per fairem Shuffle-Bag, max. 3 gleichzeitig aktive Aufträge, **3-Stufen-Schwierigkeit (33% / 66% / 100%)** bei Annahme.
+  - **Wirt-Vertrauen & Abgabe-Wahl:** 3 Vertrauensstufen (*Bronze 100%* → *Silber 120%* → *Gold 145%*). Nach Erfüllung am Zielort Wahl zwischen **Sofort-Kasse (+1 Vertrauen)** oder **Rückkehr in die Bar (+25% Trinkgeld, +2 Vertrauen)**. Verfallene Fristen kosten `-1` Vertrauen & `-40` Ruf.
+  - **Karten-Marker & UI (`ChicagoMapCanvas.tsx`, `LocationModal.tsx`, `App.tsx`):** Blinkende `!`-Marker (gelb) für aktive Ziele und `✓`-Marker (grün) für abgabebereite Bars; kompakte Übersicht im `JOBS`-Tab; rückwärtskompatible Save-Migration in `engine.ts`.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.07` erhöht.
 
 
