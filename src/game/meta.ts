@@ -273,6 +273,7 @@ export const TROPHIES: TrophyDef[] = [
   { id: 'rich_25k', name: 'Goldener Tresor', icon: '💰', desc: 'Besitze mindestens $25.000 Gesamtvermögen.' },
   { id: 'endless_mogul', name: 'Endlos-Pate', icon: '♾️', desc: 'Starte das Endlos-Imperium nach einem Sieg.' },
   { id: 'fbi_survivor', name: 'Unantastbar', icon: '🛡️', desc: 'Gewinne eine Partie im Szenario FBI-Großfahndung.' },
+  { id: 'shaft_phantom', name: 'Schacht-Phantom', icon: '🪢', desc: 'Schließe einen Schachtraub ohne einzigen Treffer ab.' },
 ];
 
 const STARTER_SCENARIOS: ScenarioId[] = ['classic', 'ragged'];

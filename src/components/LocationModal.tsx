@@ -42,6 +42,7 @@ import type {
   LocationId,
   Player,
   PriceTrend,
+  ShaftHeistState,
 } from '../game/types';
 
 interface LocationModalProps {
@@ -60,6 +61,7 @@ interface LocationModalProps {
   onStartBoat: (depositCost: number) => void;
   onStartSniper: (rewardCash: number, rewardPoints: number, fallbackEnemy: CombatEnemy) => void;
   onStartPubJob: () => void;
+  onStartShaftHeist: (heist: ShaftHeistState) => void;
   onOpenBarBoard: (barId: 'pub_angel' | 'harbor_bar') => void;
   onOpenCasino: () => void;
   onTriggerArrest: (charge: string, baseSentence: number) => void;
@@ -91,6 +93,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   onStartBoat,
   onStartSniper,
   onStartPubJob,
+  onStartShaftHeist,
   onOpenBarBoard,
   onOpenCasino,
   onTriggerArrest,
@@ -872,6 +875,26 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                         Beamten bestechen ($150 · sicher)
                       </button>
                     </div>
+                  ) : job.triggersShaftHeist ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sidAudio.keyClick();
+                        onStartShaftHeist({
+                          source: 'bar_job',
+                          barJobUid: job.uid,
+                          pickupBar: job.pickupBar,
+                          title: loc.shortName,
+                          baseLoot: job.rewardCash,
+                          rewardPoints: job.rewardPoints,
+                          wantedGain: job.wantedGain,
+                          difficulty: job.difficulty,
+                        });
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 bg-[#EDF171] hover:bg-white text-black font-c64 text-[10px] border border-white cursor-pointer"
+                    >
+                      🪢 ABSEILEN &amp; SCHACHTRAUB STARTEN ({formatMoney(job.rewardCash)}+)
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -1034,7 +1057,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   }}
                 />
               </div>
-              <div className="border-t border-[#2E2C9B] pt-3">
+              <div className="border-t border-[#2E2C9B] pt-3 flex flex-col gap-2">
                 <ActionBtn
                   label="BANKÜBERFALL PLANEN! (Tresor-Minispiel / Frontal · ab Rang Einbrecher)"
                   tone="danger"
@@ -1056,6 +1079,36 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                       enemyPower: state.difficulty === 'hard' ? 38 : 28,
                       rewardPoints: 540,
                       wantedGain: 30,
+                    });
+                  }}
+                />
+                <ActionBtn
+                  label="🪢 SCHACHTRAUB! (8-Bit Abseil-Minispiel · ab Rang Taschendieb)"
+                  tone="primary"
+                  onClick={() => {
+                    if (rank.level < 2) {
+                      sidAudio.error();
+                      showMsg('Mindestens Rang „Taschendieb“ (250 Pkt.) nötig!', 'bad');
+                      return;
+                    }
+                    sidAudio.keyClick();
+                    onStartShaftHeist({
+                      source: 'bank',
+                      title: 'Chicago Bank',
+                      baseLoot: randInt(1900, 3200),
+                      rewardPoints: 360,
+                      wantedGain: 22,
+                      fallbackEnemy: {
+                        name: 'Bank-Sicherheitsdienst',
+                        type: 'guard',
+                        hp: state.difficulty === 'hard' ? 115 : 90,
+                        maxHp: state.difficulty === 'hard' ? 115 : 90,
+                        power: state.difficulty === 'hard' ? 32 : 24,
+                        count: 2,
+                        rewardCash: 950,
+                        rewardPoints: 180,
+                        wantedGain: 20,
+                      },
                     });
                   }}
                 />
@@ -1906,6 +1959,31 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     enemyPower: 21,
                     rewardPoints: 310,
                     wantedGain: 18,
+                  });
+                }}
+              />
+              <ActionBtn
+                label="🪢 SCHACHTRAUB! (8-Bit Abseil-Minispiel · Dachluke)"
+                tone="primary"
+                onClick={() => {
+                  sidAudio.keyClick();
+                  onStartShaftHeist({
+                    source: 'jeweler',
+                    title: 'Juwelier Tiffany',
+                    baseLoot: randInt(1150, 2100),
+                    rewardPoints: 260,
+                    wantedGain: 16,
+                    fallbackEnemy: {
+                      name: 'Tiffany-Wachleute',
+                      type: 'guard',
+                      hp: state.difficulty === 'hard' ? 88 : 68,
+                      maxHp: state.difficulty === 'hard' ? 88 : 68,
+                      power: state.difficulty === 'hard' ? 24 : 18,
+                      count: 2,
+                      rewardCash: 650,
+                      rewardPoints: 140,
+                      wantedGain: 14,
+                    },
                   });
                 }}
               />

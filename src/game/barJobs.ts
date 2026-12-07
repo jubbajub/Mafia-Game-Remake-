@@ -360,6 +360,36 @@ export const BAR_JOB_TEMPLATES: BarJobTemplate[] = [
       },
     ],
   },
+  {
+    id: 'shaft_heist',
+    category: 'sabotage',
+    title: 'Schachtraub-Coup',
+    client: 'Meisterdieb Carlo',
+    description:
+      'Seile dich durch den Lüftungsschacht in den Tresorraum ab, greife den Koffer und zieh dich vor Alarm hoch! (8-Bit Minispiel)',
+    baseCash: 1050,
+    basePoints: 185,
+    wantedGain: 14,
+    baseTurns: 5,
+    minTrust: 0,
+    triggersShaftHeist: true,
+    buildStages: (pick) => {
+      const target: LocationId = pick % 2 === 0 ? 'jeweler' : 'bank';
+      return [
+        {
+          locationId: target,
+          actionLabel:
+            target === 'jeweler'
+              ? 'Dachluke bei Tiffany öffnen & abseilen (Schachtraub)'
+              : 'Dachluke der Chicago Bank öffnen & abseilen (Schachtraub)',
+          summaryText:
+            target === 'jeweler'
+              ? 'Schachtraub bei Juwelier Tiffany'
+              : 'Schachtraub in der Chicago Bank',
+        },
+      ];
+    },
+  },
 ];
 
 export const ALL_BAR_JOB_IDS: BarJobId[] = BAR_JOB_TEMPLATES.map((t) => t.id);
@@ -433,6 +463,7 @@ export function generateBarJobBoard(
       bonusLoanGrace: tpl.bonusLoanGrace,
       choiceKind: tpl.choiceKind,
       riskCheck: tpl.riskCheck,
+      triggersShaftHeist: tpl.triggersShaftHeist,
     });
   }
 

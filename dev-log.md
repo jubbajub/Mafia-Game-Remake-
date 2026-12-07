@@ -113,4 +113,49 @@
   - **Karten-Marker & UI (`ChicagoMapCanvas.tsx`, `LocationModal.tsx`, `App.tsx`):** Blinkende `!`-Marker (gelb) für aktive Ziele und `✓`-Marker (grün) für abgabebereite Bars; kompakte Übersicht im `JOBS`-Tab; rückwärtskompatible Save-Migration in `engine.ts`.
   - `APP_VERSION` in `src/game/version.ts` auf `1.07` erhöht.
 
+## [2026-12-07] v1.08 — Natives 8-Bit-Minispiel „Schachtraub“
+- **Anfrage:** Eine native Mini-Version von *Schachtraub* direkt innerhalb von *MAFIA 1986* (bestätigt: vertikales Abseilen im Schacht mit Hindernissen & Beute, startbar bei Bank, Juwelier und als Bar-Auftrag, mit 3-Stufen-Schwierigkeit 33%/66%/100% + Auto-Wertung).
+- **Umsetzung:**
+  - **Minispiel (`src/components/ShaftHeistModal.tsx`):** 60fps VIC-II `<canvas>`-Loop durch einen 5-Etagen-Schacht in 2 Phasen (*Abstieg* → Haupt-Tresorkoffer greifen → *Flucht zur Dachluke*). 3 Hindernistypen (*Laser-Lichtschranken*, *Dampfventile*, *bewegliche Lüftungsgitter*), einsammelbare Nebenbeute (`$`, `♦`), Tastatur- (`WASD`/Pfeile/Leertaste) & Mobile-Touch-Steuerung (`>= 44px`), Safeknacker- (+1 Halt, +12% Auto-Chance) & Funkscanner-Synergie (frühere Warnung) sowie Schnell-Auto-Wertung.
+  - **Einstiegspunkte (`LocationModal.tsx`, `src/game/barJobs.ts`):** Eigene **„SCHACHTRAUB“**-Buttons bei **Bank** und **Juwelier Tiffany** (mit vorgeschalteter 3-Stufen-Schwierigkeitswahl) sowie neuer **13. Bar-Auftrag *„Schachtraub-Coup“*** (inkl. Sofort-Kasse vs. +25% Bar-Bonus direkt im Abschluss-Screen).
+  - **Meta & Engine (`meta.ts`, `engine.ts`, `types.ts`, `App.tsx`):** 15. Trophäe **„Schacht-Phantom“** (`shaft_phantom`, 0 Treffer ohne Auto-Wertung), Kampagnen-Fortschritt (`majorHeistsWon`), Alarm-Übergabe ins Wachen-Gefecht (Bank/Juwelier) und rückwärtskompatible Save-Migration (`activeShaftHeist: null`).
+  - `APP_VERSION` in `src/game/version.ts` auf `1.08` erhöht.
 
+## [2026-12-07] v1.09 — HP & Fahndung in oberer HUD-Leiste
+- **Anfrage:** HP und Fahndung oben über der Karte in die Übersicht verschieben/anzeigen — unterhalb von Datum und Lage.
+- **Umsetzung:**
+  - HUD-Leiste oberhalb der Stadtkarte (`src/App.tsx`) zweizeilig erweitert: direkt unterhalb von Datum, Lage, Bar, Punkten und Zügen werden nun **HP** (`hp/maxHp`) und **Fahndung** (`%`) inkl. farbcodierter Pixel-Balken (`tabular-nums`) angezeigt.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.09` erhöht.
+
+## [2026-12-07] v1.10 — Fix: HP- & Fahndungs-Balken aus oberer HUD-Leiste entfernt
+- **Anfrage:** Die Balken bei HP und Fahndung oben über der Karte ragten über den Rand hinaus und sollen entfernt werden.
+- **Umsetzung:**
+  - Fortschrittsbalken und `min-w`-Breiten in Zeile 2 der oberen HUD-Leiste (`src/App.tsx`) entfernt; HP (`hp/maxHp`) und Fahndung (`%`) werden nun kompakt und farbcodiert als reine Textwerte angezeigt.
+  - `APP_VERSION` in `src/game/version.ts` auf `1.10` erhöht.
+
+## [2026-12-07] v1.11 — Festes 2-Zeilen-Menü unterhalb des Titels
+- **Anfrage:** Das horizontal scrollbare Menü neben „MAFIA 1986 v1.10“ fest unterhalb des Titels platzieren.
+- **Umsetzung:**
+  - `<header>` in `src/App.tsx` auf 2 feste Zeilen umgestellt: oben Titel + Version links und *Diskette* rechts; darunter das `<nav>` mit `flex-wrap` (ohne `overflow-x-auto`) und sichtbaren Beschriftungen für alle Menüpunkte (*SFX*, *Musik*, *CRT*, *Kampagne*, *Imperium*, *Ruhm*, *Anleitung*).
+  - `APP_VERSION` in `src/game/version.ts` auf `1.11` erhöht.
+
+## [2026-12-07] v1.12 — Kompakte Kopfzeile (-50% Höhe)
+- **Anfrage:** Die Höhe der beiden neuen Kopfzeilen um 50% reduzieren.
+- **Umsetzung:**
+  - Container-Padding/Abstände (`py-1 gap-1`), *Diskette*- und Nav-Buttons (`h-6 px-1.5 text-[11px]`, `12px`-Icons) in `src/App.tsx` halbiert (~54px Gesamthöhe statt ~106px).
+  - `APP_VERSION` in `src/game/version.ts` auf `1.12` erhöht.
+
+
+
+
+
+
+
+
+## [2026-12-07] v1.13 — Einzeilige 36px-Kopfzeile & Einstellungs-Popover
+- **Anfrage:** Erklärung von CRT sowie Zusammenführung der beiden Kopfzeilen in eine einzige 36px-Zeile mit Settings-Zahnrad für SFX, Musik und CRT.
+- **Umsetzung:**
+    - Zweizeiligen `<header>` in `src/App.tsx` auf eine einzige feste `h-9` (36px) Leiste ohne horizontales Scrollen oder Umbruch konsolidiert (`h-7` Buttons statt `h-6`).
+    - Responsive Beschriftung: auf Smartphones (`< 640px`) kompakte Icon-Buttons mit `aria-label`/`title` (ab 360px Breite überlauffrei), auf größeren Screens schrittweise Einblendung der Labels (*Diskette* ab `sm:`, *Kampagne/Imperium/Ruhm* ab `lg:`, *Anleitung* & Build-Datum ab `xl:`).
+    - Neues Einstellungs-Popover hinter dem Zahnrad-Icon (`Settings`) mit 40px-Touch-Toggles für **SFX (8-Bit Effekte)**, **SID-Musik** und **CRT Scanlines** (*Röhrenmonitor-Linien*) inkl. AN/AUS-Status, Versions-Footer sowie Schließen per Outside-Click oder `Escape`.
+    - `APP_VERSION` in `src/game/version.ts` auf `1.13` erhöht.

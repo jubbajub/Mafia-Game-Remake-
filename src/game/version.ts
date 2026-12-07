@@ -4,7 +4,7 @@ declare const __BUILD_DATE__: string | undefined;
  * Zentrale App-Version — wird bei jeder Änderung um +0.01 erhöht
  * (z. B. 1.01 → 1.02 → 1.03).
  */
-export const APP_VERSION = '1.07';
+export const APP_VERSION = '1.13';
 
 /**
  * Automatischer Build-Zeitstempel (injiziert durch vite.config.ts beim Build).

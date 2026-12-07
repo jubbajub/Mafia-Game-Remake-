@@ -15,6 +15,7 @@ import {
   Monitor,
   Music,
   Save,
+  Settings,
   Trophy,
   Volume2,
   VolumeX,
@@ -40,6 +41,7 @@ import { LocationModal } from './components/LocationModal';
 import { PressModal } from './components/PressModal';
 import { PubJobModal } from './components/PubJobModal';
 import { SafeCrackModal } from './components/SafeCrackModal';
+import { ShaftHeistModal } from './components/ShaftHeistModal';
 import { ShootoutModal } from './components/ShootoutModal';
 import { SniperModal } from './components/SniperModal';
 import { StealthHeistModal } from './components/StealthHeistModal';
@@ -140,6 +142,8 @@ export default function App() {
   const [showEmpire, setShowEmpire] = useState(false);
   const [showCampaign, setShowCampaign] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingBossChapter, setPendingBossChapter] = useState<CampaignChapterDef | null>(null);
   const [barBoardLoc, setBarBoardLoc] = useState<'pub_angel' | 'harbor_bar' | null>(null);
   const [pendingBarOffer, setPendingBarOffer] = useState<{
@@ -148,6 +152,24 @@ export default function App() {
   } | null>(null);
   const [trophyToast, setTrophyToast] = useState<TrophyDef | null>(null);
   const recordedRunRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!showSettingsMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (settingsMenuRef.current && !settingsMenuRef.current.contains(e.target as Node)) {
+        setShowSettingsMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettingsMenu(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showSettingsMenu]);
 
   const tryUnlockTrophy = useCallback((id: string) => {
     const res = unlockTrophy(id);
@@ -370,6 +392,7 @@ export default function App() {
         s.activeSniper ||
         s.activeStealth ||
         s.activePubJob ||
+        s.activeShaftHeist ||
         s.activeEvent ||
         s.activeTurfAttack ||
         s.turnSummary ||
@@ -1481,123 +1504,239 @@ export default function App() {
 
   return (
     <div className="min-h-[100dvh] bg-[#0A0A0A] text-zinc-100 flex flex-col">
-      {/* 3-Zonen Top Bar */}
-      <header className="w-full border-b border-zinc-800 bg-[#0A0A0A]">
-        <div className="max-w-[1440px] mx-auto px-4 py-3 flex items-center justify-between gap-4">
-          <div className="flex items-baseline gap-2.5 shrink-0">
+      {/* 1-Zeilen Top Bar (36px): Titel links, Aktionen + Settings-Popover + Diskette rechts */}
+      <header className="relative z-40 w-full h-9 border-b border-zinc-800 bg-[#0A0A0A]">
+        <div className="max-w-[1440px] h-full mx-auto px-2 sm:px-4 flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-1.5 min-w-0 leading-none">
             <button
               type="button"
               onClick={() => {
                 sidAudio.keyClick();
+                setShowSettingsMenu(false);
                 setGameState(null);
                 setBooted(true);
               }}
-              className="font-c64 text-xs sm:text-sm text-[#EDF171] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="font-c64 text-[10px] sm:text-xs text-[#EDF171] hover:text-white whitespace-nowrap shrink-0 cursor-pointer leading-none py-1"
             >
               MAFIA 1986
             </button>
             <span
               title={`Letzter Build: ${BUILD_DATE}`}
-              className="font-term text-[11px] text-zinc-500 whitespace-nowrap tabular-nums"
+              className="font-term text-[10px] text-zinc-500 whitespace-nowrap tabular-nums leading-none truncate"
             >
               v{APP_VERSION}
-              <span className="hidden md:inline"> · Build {BUILD_DATE}</span>
+              <span className="hidden xl:inline"> · Build {BUILD_DATE}</span>
             </span>
           </div>
 
-          <nav className="flex items-center gap-1 sm:gap-3 overflow-x-auto">
-            <button
-              type="button"
-              onClick={toggleSfx}
-              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              title="8-Bit Soundeffekte"
-            >
-              {sfxOn ? <Volume2 className="w-4 h-4 text-[#A9FF9F]" /> : <VolumeX className="w-4 h-4 text-zinc-500" />}
-              <span className="hidden sm:inline">SFX</span>
-            </button>
-            <button
-              type="button"
-              onClick={toggleMusic}
-              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              title="SID Chiptune Musik"
-            >
-              <Music className={`w-4 h-4 ${musicOn ? 'text-[#EDF171]' : 'text-zinc-500'}`} />
-              <span className="hidden sm:inline">SID-Musik</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCrtOn((v) => !v)}
-              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              title="CRT Scanlines umschalten"
-            >
-              <Monitor className={`w-4 h-4 ${crtOn ? 'text-[#75CEC8]' : 'text-zinc-500'}`} />
-              <span className="hidden sm:inline">CRT</span>
-            </button>
+          <nav
+            aria-label="Hauptmenü"
+            className="flex items-center flex-nowrap gap-1 shrink-0"
+          >
             {gameState && gameState.phase === 'PLAYING' && activePlayer && !activePlayer.isAI && (
               <>
                 <button
                   type="button"
                   onClick={() => {
                     sidAudio.keyClick();
+                    setShowSettingsMenu(false);
                     setShowCampaign(true);
                   }}
-                  className="min-h-[38px] px-2.5 text-xs font-term text-[#EDF171] hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Kampagne"
                   title="Story-Kampagne & Kapitel-Bosse"
+                  className="h-7 w-7 lg:w-auto lg:px-2 text-xs leading-none font-term text-[#EDF171] hover:text-white bg-zinc-950 border border-zinc-800 hover:border-[#EDF171] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Flag className="w-4 h-4 text-[#EDF171]" />
-                  <span className="hidden sm:inline">Kampagne</span>
+                  <Flag className="w-3.5 h-3.5 text-[#EDF171] shrink-0" />
+                  <span className="hidden lg:inline">Kampagne</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     sidAudio.keyClick();
+                    setShowSettingsMenu(false);
                     setShowEmpire(true);
                   }}
-                  className="min-h-[38px] px-2.5 text-xs font-term text-[#A9FF9F] hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Imperium"
                   title="Imperium, Ausbaustufen & Lieferketten"
+                  className="h-7 w-7 lg:w-auto lg:px-2 text-xs leading-none font-term text-[#A9FF9F] hover:text-white bg-zinc-950 border border-zinc-800 hover:border-[#A9FF9F] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <Building2 className="w-4 h-4 text-[#A9FF9F]" />
-                  <span className="hidden sm:inline">Imperium</span>
+                  <Building2 className="w-3.5 h-3.5 text-[#A9FF9F] shrink-0" />
+                  <span className="hidden lg:inline">Imperium</span>
                 </button>
               </>
             )}
+
             <button
               type="button"
               onClick={() => {
                 sidAudio.keyClick();
+                setShowSettingsMenu(false);
                 setShowHallOfFame(true);
               }}
-              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Ruhm"
               title="Hall of Fame & Trophäen"
+              className="h-7 w-7 lg:w-auto lg:px-2 text-xs leading-none font-term text-zinc-300 hover:text-white bg-zinc-950 border border-zinc-800 hover:border-[#EDF171] flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Trophy className="w-4 h-4 text-[#EDF171]" />
-              <span className="hidden sm:inline">Ruhm</span>
+              <Trophy className="w-3.5 h-3.5 text-[#EDF171] shrink-0" />
+              <span className="hidden lg:inline">Ruhm</span>
             </button>
+
             <button
               type="button"
               onClick={() => {
                 sidAudio.keyClick();
+                setShowSettingsMenu(false);
                 setDiskMode('manual');
               }}
-              className="min-h-[38px] px-2.5 text-xs font-term text-zinc-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Anleitung"
+              title="Spielanleitung"
+              className="h-7 w-7 xl:w-auto xl:px-2 text-xs leading-none font-term text-zinc-300 hover:text-white bg-zinc-950 border border-zinc-800 hover:border-zinc-600 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <BookOpen className="w-4 h-4 text-zinc-400" />
-              <span className="hidden sm:inline">Anleitung</span>
+              <BookOpen className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="hidden xl:inline">Anleitung</span>
+            </button>
+
+            {/* Einstellungen-Popover: SFX, SID-Musik, CRT Scanlines */}
+            <div ref={settingsMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  sidAudio.keyClick();
+                  setShowSettingsMenu((v) => !v);
+                }}
+                aria-label="Einstellungen"
+                aria-haspopup="menu"
+                aria-expanded={showSettingsMenu}
+                title="Einstellungen (SFX, Musik, CRT)"
+                className={`h-7 w-7 text-xs leading-none font-term bg-zinc-950 border flex items-center justify-center cursor-pointer transition-colors ${
+                  showSettingsMenu
+                    ? 'border-[#75CEC8] text-[#75CEC8] bg-zinc-900'
+                    : 'border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-600'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5 shrink-0" />
+              </button>
+
+              {showSettingsMenu && (
+                <div
+                  role="menu"
+                  aria-label="Audio- und Bild-Einstellungen"
+                  className="absolute right-0 top-full mt-1.5 z-50 w-60 bg-[#111115] border border-zinc-700 shadow-2xl p-1.5 flex flex-col gap-1"
+                >
+                  <div className="px-2 py-1 border-b border-zinc-800 font-c64 text-[9px] text-zinc-400 tracking-wider">
+                    EINSTELLUNGEN
+                  </div>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={sfxOn}
+                    onClick={toggleSfx}
+                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-zinc-200">
+                      {sfxOn ? (
+                        <Volume2 className="w-4 h-4 text-[#A9FF9F] shrink-0" />
+                      ) : (
+                        <VolumeX className="w-4 h-4 text-zinc-500 shrink-0" />
+                      )}
+                      <span>SFX (8-Bit Effekte)</span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold border ${
+                        sfxOn
+                          ? 'text-[#A9FF9F] border-[#A9FF9F]/40 bg-[#A9FF9F]/10'
+                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                      }`}
+                    >
+                      {sfxOn ? 'AN' : 'AUS'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={musicOn}
+                    onClick={toggleMusic}
+                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-zinc-200">
+                      <Music
+                        className={`w-4 h-4 shrink-0 ${
+                          musicOn ? 'text-[#EDF171]' : 'text-zinc-500'
+                        }`}
+                      />
+                      <span>SID-Musik</span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold border ${
+                        musicOn
+                          ? 'text-[#EDF171] border-[#EDF171]/40 bg-[#EDF171]/10'
+                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                      }`}
+                    >
+                      {musicOn ? 'AN' : 'AUS'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={crtOn}
+                    onClick={() => {
+                      sidAudio.keyClick();
+                      setCrtOn((v) => !v);
+                    }}
+                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Monitor
+                        className={`w-4 h-4 shrink-0 ${
+                          crtOn ? 'text-[#75CEC8]' : 'text-zinc-500'
+                        }`}
+                      />
+                      <span className="flex flex-col leading-tight">
+                        <span className="text-zinc-200">CRT Scanlines</span>
+                        <span className="text-[10px] text-zinc-500">
+                          Röhrenmonitor-Linien
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold border shrink-0 ${
+                        crtOn
+                          ? 'text-[#75CEC8] border-[#75CEC8]/40 bg-[#75CEC8]/10'
+                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                      }`}
+                    >
+                      {crtOn ? 'AN' : 'AUS'}
+                    </span>
+                  </button>
+
+                  <div className="px-2 pt-1 mt-0.5 border-t border-zinc-800 font-term text-[10px] text-zinc-500 flex items-center justify-between tabular-nums">
+                    <span>MAFIA 1986</span>
+                    <span>v{APP_VERSION} · {BUILD_DATE}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                sidAudio.keyClick();
+                setShowSettingsMenu(false);
+                refreshSlots();
+                setDiskMode('save_load');
+              }}
+              aria-label="Diskette (Speichern und Laden)"
+              title="Diskette — Speichern & Laden"
+              className="h-7 w-7 sm:w-auto sm:px-2 bg-zinc-900 hover:bg-[#2E2C9B] border border-zinc-700 text-xs leading-none font-term text-white flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5 text-[#EDF171] shrink-0" />
+              <span className="hidden sm:inline">Diskette</span>
             </button>
           </nav>
-
-          <button
-            type="button"
-            onClick={() => {
-              sidAudio.keyClick();
-              refreshSlots();
-              setDiskMode('save_load');
-            }}
-            className="min-h-[38px] px-3 py-1.5 bg-zinc-900 hover:bg-[#2E2C9B] border border-zinc-700 text-xs font-term text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5 text-[#EDF171]" />
-            <span>Diskette</span>
-          </button>
         </div>
       </header>
 
@@ -1630,36 +1769,80 @@ export default function App() {
             <div className="bg-black border-2 border-[#2E2C9B] p-2 sm:p-3 flex flex-col gap-3 flex-1">
               {/* HUD-Leiste */}
               {activePlayer && activeRank && (
-                <div className="bg-[#121226] border border-[#706DEB] px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-term text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-5 h-5 flex items-center justify-center font-c64 text-[10px] text-black shrink-0"
-                      style={{ backgroundColor: activePlayer.color }}
-                    >
-                      {activePlayer.id + 1}
-                    </span>
-                    <strong className="text-white truncate">{activePlayer.name}</strong>
-                    <span className="text-[#75CEC8]">· {activeRank.title}</span>
-                    {activePlayer.isAI && (
-                      <span className="text-[#EDF171]">(CPU zieht...)</span>
-                    )}
+                <div className="bg-[#121226] border border-[#706DEB] px-3 py-2 flex flex-col gap-1.5 font-term text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-5 h-5 flex items-center justify-center font-c64 text-[10px] text-black shrink-0"
+                        style={{ backgroundColor: activePlayer.color }}
+                      >
+                        {activePlayer.id + 1}
+                      </span>
+                      <strong className="text-white truncate">{activePlayer.name}</strong>
+                      <span className="text-[#75CEC8]">· {activeRank.title}</span>
+                      {activePlayer.isAI && (
+                        <span className="text-[#EDF171]">(CPU zieht...)</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs tabular-nums">
+                      <span>
+                        <strong className="text-[#EDF171]">
+                          {formatDate(gameState.year, gameState.month)}
+                        </strong>
+                        {gameState.endlessMode
+                          ? ' · ∞'
+                          : gameState.endYear
+                          ? `/${gameState.endYear}`
+                          : ''}
+                      </span>
+                      <span>
+                        Lage: <strong style={{ color: escInfo.color }}>{escInfo.label}</strong>
+                      </span>
+                      <span>
+                        Bar:{' '}
+                        <strong className="text-[#A9FF9F]">{formatMoney(activePlayer.cash)}</strong>
+                      </span>
+                      <span>
+                        Pkt:{' '}
+                        <strong className="text-[#EDF171]">
+                          {activePlayer.points.toLocaleString('de-DE')}
+                        </strong>
+                      </span>
+                      <span>
+                        Züge: <strong className="text-white">{activePlayer.movesLeft} BP</strong>
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
+
+                  {/* Zeile 2: HP & Fahndung direkt unterhalb von Datum und Lage (kompakt ohne Balken) */}
+                  <div className="border-t border-[#2E2C9B] pt-1.5 flex flex-wrap items-center sm:justify-end gap-3 sm:gap-4 text-xs tabular-nums">
                     <span>
-                      <strong className="text-[#EDF171]">{formatDate(gameState.year, gameState.month)}</strong>
-                      {gameState.endlessMode ? ' · ∞' : gameState.endYear ? `/${gameState.endYear}` : ''}
+                      HP:{' '}
+                      <strong
+                        className={
+                          activePlayer.hp / Math.max(1, activePlayer.maxHp) <= 0.3
+                            ? 'text-[#C46C71]'
+                            : activePlayer.hp / Math.max(1, activePlayer.maxHp) <= 0.6
+                            ? 'text-[#EDF171]'
+                            : 'text-[#A9FF9F]'
+                        }
+                      >
+                        {activePlayer.hp}/{activePlayer.maxHp}
+                      </strong>
                     </span>
                     <span>
-                      Lage: <strong style={{ color: escInfo.color }}>{escInfo.label}</strong>
-                    </span>
-                    <span>
-                      Bar: <strong className="text-[#A9FF9F]">{formatMoney(activePlayer.cash)}</strong>
-                    </span>
-                    <span>
-                      Pkt: <strong className="text-[#EDF171]">{activePlayer.points.toLocaleString('de-DE')}</strong>
-                    </span>
-                    <span>
-                      Züge: <strong className="text-white">{activePlayer.movesLeft} BP</strong>
+                      Fahndung:{' '}
+                      <strong
+                        className={
+                          activePlayer.wanted >= 60
+                            ? 'text-[#C46C71]'
+                            : activePlayer.wanted >= 30
+                            ? 'text-[#EDF171]'
+                            : 'text-[#75CEC8]'
+                        }
+                      >
+                        {activePlayer.wanted}%
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -2256,6 +2439,9 @@ export default function App() {
               };
             });
           }}
+          onStartShaftHeist={(heist) =>
+            setGameState((p) => (p ? { ...p, activeLocation: null, activeShaftHeist: heist } : p))
+          }
           onOpenBarBoard={(barId) => {
             setGameState((p) => (p ? { ...p, activeLocation: null } : p));
             setBarBoardLoc(barId);
@@ -3132,6 +3318,177 @@ export default function App() {
       )}
 
       {showHallOfFame && <HallOfFameModal onClose={() => setShowHallOfFame(false)} />}
+
+      {gameState && gameState.activeShaftHeist && activePlayer && !gameState.activeShaftHeist.difficulty && (
+        <TaskDifficultyModal
+          title={`Schachtraub: ${gameState.activeShaftHeist.title}`}
+          subtitle="Seile dich am Seil ab, greife den Tresorkoffer und entkomme zur Dachluke."
+          rewardPreview={`100%-Basis: ${formatMoney(gameState.activeShaftHeist.baseLoot)} (+ Nebenbeute) & +${gameState.activeShaftHeist.rewardPoints} Pkt.`}
+          onCancel={() =>
+            setGameState((p) => (p ? { ...p, activeShaftHeist: null } : p))
+          }
+          onSelect={(difficulty) =>
+            setGameState((p) => {
+              if (!p || !p.activeShaftHeist) return p;
+              const sh = p.activeShaftHeist;
+              return {
+                ...p,
+                activeShaftHeist: {
+                  ...sh,
+                  difficulty,
+                  baseLoot: scaleReward(sh.baseLoot, difficulty, 10),
+                  rewardPoints: scaleReward(sh.rewardPoints, difficulty),
+                },
+              };
+            })
+          }
+        />
+      )}
+
+      {gameState && gameState.activeShaftHeist && gameState.activeShaftHeist.difficulty && activePlayer && (
+        <ShaftHeistModal
+          heist={gameState.activeShaftHeist}
+          hasSafecracker={hasSpecialist(activePlayer, 'safecracker')}
+          hasScanner={activePlayer.upgrades.includes('scanner')}
+          onCancel={() =>
+            setGameState((p) => (p ? { ...p, activeShaftHeist: null } : p))
+          }
+          onComplete={(res) => {
+            if (res.success && res.hitsTaken === 0 && !res.autoResolved) {
+              tryUnlockTrophy('shaft_phantom');
+            }
+            setGameState((prev) => {
+              if (!prev || !prev.activeShaftHeist) return prev;
+              const sh = prev.activeShaftHeist;
+              let p = { ...prev.players[prev.currentPlayerIndex] };
+
+              if (res.success) {
+                if (sh.source === 'bar_job' && sh.barJobUid) {
+                  if (res.returnToBar && sh.pickupBar) {
+                    p.wanted = Math.min(100, p.wanted + sh.wantedGain);
+                    p.activeBarJobs = (p.activeBarJobs ?? []).map((j) =>
+                      j.uid === sh.barJobUid
+                        ? {
+                            ...j,
+                            rewardCash: res.totalLoot,
+                            rewardPoints: res.pointsEarned,
+                            status: 'return_to_bar' as const,
+                          }
+                        : j
+                    );
+                    const next: GameState = {
+                      ...prev,
+                      activeShaftHeist: null,
+                      players: prev.players.map((pl, i) =>
+                        i === prev.currentPlayerIndex ? p : pl
+                      ),
+                    };
+                    return addLog(
+                      next,
+                      `SCHACHTRAUB-COUP GELUNGEN! ${p.name} kehrt zu ${LOCATIONS[sh.pickupBar].shortName} zurück (+25% Trinkgeld).`,
+                      'good'
+                    );
+                  }
+
+                  p.cash += res.totalLoot;
+                  p.points += res.pointsEarned;
+                  p.wanted = Math.min(100, p.wanted + sh.wantedGain);
+                  p.crimesCommitted += 1;
+                  p.barTrust = (p.barTrust ?? 0) + 1;
+                  p.barJobsCompleted = (p.barJobsCompleted ?? 0) + 1;
+                  p.activeBarJobs = (p.activeBarJobs ?? []).filter(
+                    (j) => j.uid !== sh.barJobUid
+                  );
+                  const c1 = advanceContracts(p, { type: 'earn_cash', amount: res.totalLoot });
+                  const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
+                  if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+                  p = c2.player;
+
+                  let next: GameState = {
+                    ...prev,
+                    activeShaftHeist: null,
+                    players: prev.players.map((pl, i) =>
+                      i === prev.currentPlayerIndex ? p : pl
+                    ),
+                  };
+                  next = addLog(
+                    next,
+                    `SCHACHTRAUB-COUP (${sh.title}): ${p.name} kassiert ${formatMoney(res.totalLoot)} & +${res.pointsEarned} Pkt. (+1 Wirt-Vertrauen)!`,
+                    'good'
+                  );
+                  const victory = checkVictory(next);
+                  return victory ? applyVictoryOrChoice(next, victory) : next;
+                }
+
+                // Bank / Juwelier Schachtraub
+                p.cash += res.totalLoot;
+                p.points += res.pointsEarned;
+                p.wanted = Math.min(100, p.wanted + sh.wantedGain);
+                p.crimesCommitted += 1;
+                p.campaignStats = {
+                  ...p.campaignStats,
+                  majorHeistsWon: (p.campaignStats?.majorHeistsWon ?? 0) + 1,
+                };
+                const c1 = advanceContracts(p, { type: 'earn_cash', amount: res.totalLoot });
+                const c2 = advanceContracts(c1.player, { type: 'commit_crimes' });
+                if (c1.completed.length + c2.completed.length > 0) sidAudio.contractDone();
+                p = c2.player;
+
+                let next: GameState = {
+                  ...prev,
+                  activeShaftHeist: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? p : pl
+                  ),
+                };
+                next = addLog(
+                  next,
+                  `SCHACHTRAUB (${sh.title}): ${p.name} erbeutet ${formatMoney(res.totalLoot)} (+${res.pointsEarned} Pkt.)${
+                    res.hitsTaken === 0 && !res.autoResolved ? ' · 0 Treffer!' : ''
+                  }!`,
+                  'good'
+                );
+                const victory = checkVictory(next);
+                return victory ? applyVictoryOrChoice(next, victory) : next;
+              }
+
+              // Fehlschlag / Alarm
+              if (sh.source === 'bar_job') {
+                p.hp = Math.max(15, p.hp - 12);
+                p.wanted = Math.min(100, p.wanted + 12);
+                const next: GameState = {
+                  ...prev,
+                  activeShaftHeist: null,
+                  players: prev.players.map((pl, i) =>
+                    i === prev.currentPlayerIndex ? p : pl
+                  ),
+                };
+                return addLog(
+                  next,
+                  `SCHACHTRAUB ABGEBROCHEN (${sh.title}): Alarm ausgelöst! -12 HP, +12% Fahndung.`,
+                  'warn'
+                );
+              }
+
+              if (sh.fallbackEnemy) {
+                return {
+                  ...prev,
+                  activeShaftHeist: null,
+                  activeCombat: {
+                    enemy: sh.fallbackEnemy,
+                    playerCover: false,
+                    round: 1,
+                    log: ['ALARM IM SCHACHT! Die Sicherheitswachen eröffnen das Feuer!'],
+                    finished: false,
+                  },
+                };
+              }
+
+              return { ...prev, activeShaftHeist: null };
+            });
+          }}
+        />
+      )}
 
       {barBoardLoc && gameState && activePlayer && !activePlayer.isAI && (
         <BarJobBoardModal

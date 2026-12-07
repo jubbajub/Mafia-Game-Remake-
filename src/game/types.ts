@@ -25,7 +25,8 @@ export type BarJobId =
   | 'weapons_escort'
   | 'steal_police_file'
   | 'fake_test_run'
-  | 'disguise_car';
+  | 'disguise_car'
+  | 'shaft_heist';
 
 export type BarJobChoiceKind = 'debt' | 'witness' | 'police_file';
 export type BarJobRiskKind = 'police_control' | 'ambush';
@@ -53,6 +54,7 @@ export interface BarJobTemplate {
   bonusLoanGrace?: number;
   choiceKind?: BarJobChoiceKind;
   riskCheck?: BarJobRiskKind;
+  triggersShaftHeist?: boolean;
   buildStages: (pick: number) => BarJobStage[];
 }
 
@@ -75,6 +77,7 @@ export interface BarJobOffer {
   bonusLoanGrace?: number;
   choiceKind?: BarJobChoiceKind;
   riskCheck?: BarJobRiskKind;
+  triggersShaftHeist?: boolean;
 }
 
 export interface ActiveBarJob extends BarJobOffer {
@@ -602,6 +605,18 @@ export interface TurnSummaryData {
   headline: WorldEffect;
 }
 
+export interface ShaftHeistState {
+  source: 'bank' | 'jeweler' | 'bar_job';
+  barJobUid?: string;
+  pickupBar?: 'pub_angel' | 'harbor_bar';
+  title: string;
+  baseLoot: number;
+  rewardPoints: number;
+  wantedGain: number;
+  difficulty?: TaskDifficulty;
+  fallbackEnemy?: CombatEnemy;
+}
+
 export interface GameConfig {
   players: Array<{ name: string; isAI: boolean }>;
   endYear: number | null;
@@ -645,6 +660,7 @@ export interface GameState {
   activeSniper: SniperState | null;
   activeStealth: StealthState | null;
   activePubJob: { kind: PubJobKind; difficulty?: TaskDifficulty } | null;
+  activeShaftHeist: ShaftHeistState | null;
   activeEvent: RandomEventState | null;
   activeTurfAttack: TurfAttackState | null;
   turnSummary: TurnSummaryData | null;
