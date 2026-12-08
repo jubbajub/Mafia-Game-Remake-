@@ -11,6 +11,7 @@ import {
   ArrowUp,
   BookOpen,
   Building2,
+  CloudRain,
   Flag,
   Monitor,
   Music,
@@ -20,7 +21,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { sidAudio } from './audio/sidAudio';
+import { SID_TRACKS, sidAudio } from './audio/sidAudio';
+import { resolveAudioScene } from './audio/sceneResolver';
 import { ChicagoMapCanvas } from './canvas/ChicagoMapCanvas';
 import { BarJobBoardModal } from './components/BarJobBoardModal';
 import { C64BootScreen } from './components/C64BootScreen';
@@ -131,8 +133,13 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [booted, setBooted] = useState(false);
   const [crtOn, setCrtOn] = useState(true);
-  const [sfxOn, setSfxOn] = useState(true);
-  const [musicOn, setMusicOn] = useState(false);
+  const initialAudio = sidAudio.getSettings();
+  const [sfxOn, setSfxOn] = useState(initialAudio.sfxEnabled);
+  const [musicOn, setMusicOn] = useState(initialAudio.musicEnabled);
+  const [ambientOn, setAmbientOn] = useState(initialAudio.ambientEnabled);
+  const [sfxVolume, setSfxVolume] = useState(initialAudio.sfxVolume);
+  const [musicVolume, setMusicVolume] = useState(initialAudio.musicVolume);
+  const [ambientVolume, setAmbientVolume] = useState(initialAudio.ambientVolume);
   const [diskMode, setDiskMode] = useState<'save_load' | 'manual' | null>(null);
   const [saveSlots, setSaveSlots] = useState<Array<SaveSlotMeta | null>>(() =>
     listSaveSlots()
@@ -170,6 +177,38 @@ export default function App() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [showSettingsMenu]);
+
+  // Browser-Audio-Kontext automatisch bei erster Benutzerinteraktion entsperren
+  useEffect(() => {
+    const unlockOnce = () => {
+      sidAudio.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, []);
+
+  // Aktive Musik- & Ambient-Szene aus dem Spielzustand ableiten
+  const resolvedAudio = resolveAudioScene({
+    booted,
+    gameState,
+    showHallOfFame,
+    showEmpire,
+    showCampaign,
+    pendingBossChapter,
+    barBoardLoc,
+    pendingBarOfferBarId: pendingBarOffer?.barId ?? null,
+  });
+  const activeTrack = SID_TRACKS[resolvedAudio.scene];
+
+  useEffect(() => {
+    sidAudio.setScene(resolvedAudio.scene, resolvedAudio.ambient);
+  }, [resolvedAudio.scene, resolvedAudio.ambient]);
 
   const tryUnlockTrophy = useCallback((id: string) => {
     const res = unlockTrophy(id);
@@ -362,6 +401,43 @@ export default function App() {
     const next = !musicOn;
     setMusicOn(next);
     sidAudio.setMusicEnabled(next);
+  };
+
+  const toggleAmbient = () => {
+    sidAudio.unlock();
+    const next = !ambientOn;
+    setAmbientOn(next);
+    sidAudio.setAmbientEnabled(next);
+  };
+
+  const handleMusicVolume = (val: number) => {
+    sidAudio.unlock();
+    setMusicVolume(val);
+    sidAudio.setMusicVolume(val);
+    if (val > 0 && !musicOn) {
+      setMusicOn(true);
+      sidAudio.setMusicEnabled(true);
+    }
+  };
+
+  const handleAmbientVolume = (val: number) => {
+    sidAudio.unlock();
+    setAmbientVolume(val);
+    sidAudio.setAmbientVolume(val);
+    if (val > 0 && !ambientOn) {
+      setAmbientOn(true);
+      sidAudio.setAmbientEnabled(true);
+    }
+  };
+
+  const handleSfxVolume = (val: number) => {
+    sidAudio.unlock();
+    setSfxVolume(val);
+    sidAudio.setSfxVolume(val);
+    if (val > 0 && !sfxOn) {
+      setSfxOn(true);
+      sidAudio.setSfxEnabled(true);
+    }
   };
 
   const handleStartGame = (config: GameConfig) => {
@@ -1621,64 +1697,153 @@ export default function App() {
                 <div
                   role="menu"
                   aria-label="Audio- und Bild-Einstellungen"
-                  className="absolute right-0 top-full mt-1.5 z-50 w-60 bg-[#111115] border border-zinc-700 shadow-2xl p-1.5 flex flex-col gap-1"
+                  className="absolute right-0 top-full mt-1.5 z-50 w-64 bg-[#111115] border border-zinc-700 shadow-2xl p-2 flex flex-col gap-1.5"
                 >
-                  <div className="px-2 py-1 border-b border-zinc-800 font-c64 text-[9px] text-zinc-400 tracking-wider">
-                    EINSTELLUNGEN
+                  <div className="px-1.5 pb-1.5 border-b border-zinc-800 flex flex-col gap-0.5">
+                    <div className="font-c64 text-[9px] text-zinc-400 tracking-wider">
+                      AUDIO &amp; BILD
+                    </div>
+                    <div className="font-term text-[11px] text-[#EDF171] truncate">
+                      ♪ {activeTrack.title}{' '}
+                      <span className="text-zinc-500">· {activeTrack.mood}</span>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={sfxOn}
-                    onClick={toggleSfx}
-                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 text-zinc-200">
-                      {sfxOn ? (
-                        <Volume2 className="w-4 h-4 text-[#A9FF9F] shrink-0" />
-                      ) : (
-                        <VolumeX className="w-4 h-4 text-zinc-500 shrink-0" />
-                      )}
-                      <span>SFX (8-Bit Effekte)</span>
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 text-[10px] font-bold border ${
-                        sfxOn
-                          ? 'text-[#A9FF9F] border-[#A9FF9F]/40 bg-[#A9FF9F]/10'
-                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
-                      }`}
+                  {/* SID-Musik (szenenadaptiv) */}
+                  <div className="bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={musicOn}
+                      onClick={toggleMusic}
+                      className="min-h-[40px] w-full px-1.5 py-1 flex items-center justify-between gap-2 text-left font-term text-xs hover:bg-zinc-900 cursor-pointer"
                     >
-                      {sfxOn ? 'AN' : 'AUS'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={musicOn}
-                    onClick={toggleMusic}
-                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 text-zinc-200">
-                      <Music
-                        className={`w-4 h-4 shrink-0 ${
-                          musicOn ? 'text-[#EDF171]' : 'text-zinc-500'
+                      <span className="flex items-center gap-2 text-zinc-200">
+                        <Music
+                          className={`w-4 h-4 shrink-0 ${
+                            musicOn ? 'text-[#EDF171]' : 'text-zinc-500'
+                          }`}
+                        />
+                        <span>SID-Musik</span>
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] font-bold border ${
+                          musicOn
+                            ? 'text-[#EDF171] border-[#EDF171]/40 bg-[#EDF171]/10'
+                            : 'text-zinc-500 border-zinc-700 bg-zinc-900'
                         }`}
+                      >
+                        {musicOn ? 'AN' : 'AUS'}
+                      </span>
+                    </button>
+                    <label className="px-1.5 pb-0.5 flex items-center gap-2 font-term text-[11px] text-zinc-400">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(musicVolume * 100)}
+                        onChange={(e) => handleMusicVolume(Number(e.target.value) / 100)}
+                        aria-label="SID-Musik Lautstärke"
+                        className="w-full h-1.5 accent-[#EDF171] cursor-pointer"
                       />
-                      <span>SID-Musik</span>
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 text-[10px] font-bold border ${
-                        musicOn
-                          ? 'text-[#EDF171] border-[#EDF171]/40 bg-[#EDF171]/10'
-                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
-                      }`}
-                    >
-                      {musicOn ? 'AN' : 'AUS'}
-                    </span>
-                  </button>
+                      <span className="w-8 text-right tabular-nums text-zinc-300">
+                        {Math.round(musicVolume * 100)}%
+                      </span>
+                    </label>
+                  </div>
 
+                  {/* Atmosphäre / Umgebungsgeräusche */}
+                  <div className="bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={ambientOn}
+                      onClick={toggleAmbient}
+                      className="min-h-[40px] w-full px-1.5 py-1 flex items-center justify-between gap-2 text-left font-term text-xs hover:bg-zinc-900 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <CloudRain
+                          className={`w-4 h-4 shrink-0 ${
+                            ambientOn ? 'text-[#75CEC8]' : 'text-zinc-500'
+                          }`}
+                        />
+                        <span className="flex flex-col leading-tight">
+                          <span className="text-zinc-200">Atmosphäre</span>
+                          <span className="text-[10px] text-zinc-500">
+                            Regen, Kneipe, Hafen
+                          </span>
+                        </span>
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] font-bold border shrink-0 ${
+                          ambientOn
+                            ? 'text-[#75CEC8] border-[#75CEC8]/40 bg-[#75CEC8]/10'
+                            : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                        }`}
+                      >
+                        {ambientOn ? 'AN' : 'AUS'}
+                      </span>
+                    </button>
+                    <label className="px-1.5 pb-0.5 flex items-center gap-2 font-term text-[11px] text-zinc-400">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(ambientVolume * 100)}
+                        onChange={(e) => handleAmbientVolume(Number(e.target.value) / 100)}
+                        aria-label="Atmosphäre Lautstärke"
+                        className="w-full h-1.5 accent-[#75CEC8] cursor-pointer"
+                      />
+                      <span className="w-8 text-right tabular-nums text-zinc-300">
+                        {Math.round(ambientVolume * 100)}%
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* SFX (8-Bit Effekte) */}
+                  <div className="bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={sfxOn}
+                      onClick={toggleSfx}
+                      className="min-h-[40px] w-full px-1.5 py-1 flex items-center justify-between gap-2 text-left font-term text-xs hover:bg-zinc-900 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 text-zinc-200">
+                        {sfxOn ? (
+                          <Volume2 className="w-4 h-4 text-[#A9FF9F] shrink-0" />
+                        ) : (
+                          <VolumeX className="w-4 h-4 text-zinc-500 shrink-0" />
+                        )}
+                        <span>SFX (8-Bit Effekte)</span>
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] font-bold border ${
+                          sfxOn
+                            ? 'text-[#A9FF9F] border-[#A9FF9F]/40 bg-[#A9FF9F]/10'
+                            : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                        }`}
+                      >
+                        {sfxOn ? 'AN' : 'AUS'}
+                      </span>
+                    </button>
+                    <label className="px-1.5 pb-0.5 flex items-center gap-2 font-term text-[11px] text-zinc-400">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(sfxVolume * 100)}
+                        onChange={(e) => handleSfxVolume(Number(e.target.value) / 100)}
+                        aria-label="SFX Lautstärke"
+                        className="w-full h-1.5 accent-[#A9FF9F] cursor-pointer"
+                      />
+                      <span className="w-8 text-right tabular-nums text-zinc-300">
+                        {Math.round(sfxVolume * 100)}%
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* CRT Scanlines */}
                   <button
                     type="button"
                     role="menuitemcheckbox"
@@ -1713,7 +1878,7 @@ export default function App() {
                     </span>
                   </button>
 
-                  <div className="px-2 pt-1 mt-0.5 border-t border-zinc-800 font-term text-[10px] text-zinc-500 flex items-center justify-between tabular-nums">
+                  <div className="px-1.5 pt-1 mt-0.5 border-t border-zinc-800 font-term text-[10px] text-zinc-500 flex items-center justify-between tabular-nums">
                     <span>MAFIA 1986</span>
                     <span>v{APP_VERSION} · {BUILD_DATE}</span>
                   </div>
@@ -1857,7 +2022,7 @@ export default function App() {
                     onInspectLocation={setHoveredLoc}
                   />
 
-                  {/* Infozeile + aktiver Welteffekt */}
+                  {/* Infozeile + aktiver Welteffekt + aktive Musik-Szene */}
                   <div className="bg-[#121226] border border-[#4A4A4A] px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-term text-xs">
                     <div className="text-[#75CEC8] truncate">
                       {hoveredLoc
@@ -1866,8 +2031,23 @@ export default function App() {
                         ? `Standort: ${LOCATIONS[currentTileLoc].name}`
                         : 'Klicke ein gelbes Feld oder steuere mit Pfeiltasten / WASD.'}
                     </div>
-                    <div className="text-[#EDF171] font-semibold shrink-0">
-                      {gameState.worldEffect.effectBadge}
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sidAudio.keyClick();
+                          setShowSettingsMenu((v) => !v);
+                        }}
+                        title="Audio- & Atmosphären-Einstellungen öffnen"
+                        className={`text-[11px] hover:underline cursor-pointer whitespace-nowrap ${
+                          musicOn || ambientOn ? 'text-zinc-400 hover:text-[#EDF171]' : 'text-zinc-600 hover:text-zinc-400'
+                        }`}
+                      >
+                        ♪ {musicOn ? activeTrack.title : ambientOn ? `Atmosphäre (${activeTrack.mood})` : 'Audio aus'}
+                      </button>
+                      <span className="text-[#EDF171] font-semibold">
+                        {gameState.worldEffect.effectBadge}
+                      </span>
                     </div>
                   </div>
 

@@ -159,3 +159,19 @@
     - Responsive Beschriftung: auf Smartphones (`< 640px`) kompakte Icon-Buttons mit `aria-label`/`title` (ab 360px Breite überlauffrei), auf größeren Screens schrittweise Einblendung der Labels (*Diskette* ab `sm:`, *Kampagne/Imperium/Ruhm* ab `lg:`, *Anleitung* & Build-Datum ab `xl:`).
     - Neues Einstellungs-Popover hinter dem Zahnrad-Icon (`Settings`) mit 40px-Touch-Toggles für **SFX (8-Bit Effekte)**, **SID-Musik** und **CRT Scanlines** (*Röhrenmonitor-Linien*) inkl. AN/AUS-Status, Versions-Footer sowie Schließen per Outside-Click oder `Escape`.
     - `APP_VERSION` in `src/game/version.ts` auf `1.13` erhöht.
+
+## [2026-12-08] v1.14 — Szenenadaptive 4-Kanal-SID-Musik- & Atmosphären-Engine
+- **Anfrage:** Mehr Atmosphäre — zu jeder Spielszene passende Musik entwickeln.
+- **Umsetzung:**
+    - **13 szenenspezifische Kompositionen (`src/audio/sidTracks.ts`):** *Chicago 1925 Overtüre* (Titel), *Loop District Noir* (Karte ruhig), *Fahndung & Ausnahmezustand* (hohe Eskalation/Fahndung ≥ 60%/Bandenkrieg), *Speakeasy Swing* (Kneipen & Bar-Jobs), *Grand Casino Glamour* (Casino/Poker), *Hinterzimmer & Schwarzmarkt* (Unterwelt/Imperium), *Macht & Salon* (Bank/Hotel/Juwelier/Rathaus), *Schatten & Tresor* (alle Einbruchs-/Schmuggel-Minispiele), *Tommy-Gun & Fluchtjagd* (Schießerei/Chase/Boss), *Atem des Scharfschützen* (Rathaus-Attentat), *Gesetz & Schwurgericht* (Polizei/Gericht/Knast) sowie *Chef der Unterwelt* (Sieg) & *Regen über Chicago* (Niederlage).
+    - **Lookahead-SID-Engine & Prozedural-Ambient (`src/audio/sidAudio.ts`):** 4-Kanal-Synthesizer (Lead mit Vibrato, Walking/Sub-Bass, C64-Arpeggio, 8-Bit-Drums) mit Swing-Timing, Warmth-Filter, Noir-Slapback-Echo, 650ms-Szenen-Crossfade, Auto-Ducking bei lauten SFX, Tab-Pausierung (`visibilitychange`) und prozeduralen Umgebungsbetten (Regen, Wind, Kneipe, Hafenwellen, Casino, Unterwelt, Tresor-Drone). Einstellungen & Lautstärken werden in `localStorage` gespeichert und sind standardmäßig aktiviert (Entsperrung beim ersten Klick/Tastendruck).
+    - **Szenen-Resolver & Mixer-UI (`src/audio/sceneResolver.ts`, `src/App.tsx`):** Automatische, priorisierte Szenenerkennung für alle Orte, Minispiele und Spielphasen; erweiterter Audio-Mixer (Toggles + Lautstärkeregler für SID-Musik, Atmosphäre, SFX + aktiver Trackname) im Einstellungs-Popover sowie dezenter Track-Hinweis unterhalb der Karte bei unveränderter 36px-Kopfzeile.
+    - `APP_VERSION` in `src/game/version.ts` auf `1.14` erhöht.
+
+## [2026-12-08] v1.15 — Atmosphäre standardmäßig deaktiviert
+- **Anfrage:** Die Atmosphäre-Einstellung (Umgebungsgeräusche) soll standardmäßig ausgeschaltet sein.
+- **Umsetzung:**
+    - `DEFAULT_AUDIO_SETTINGS.ambientEnabled` in `src/audio/sidAudio.ts` auf `false` gesetzt und saubere Migration auf `c64_mafia_1986_audio_v2` ergänzt (bestehende Musik-/SFX-Einstellungen bleiben erhalten).
+    - `APP_VERSION` in `src/game/version.ts` auf `1.15` erhöht.
+
+
