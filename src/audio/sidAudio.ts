@@ -17,6 +17,7 @@ export interface AudioSettings {
   sfxEnabled: boolean;
   musicEnabled: boolean;
   ambientEnabled: boolean;
+  classicMode: boolean;
   sfxVolume: number;
   musicVolume: number;
   ambientVolume: number;
@@ -25,10 +26,24 @@ export interface AudioSettings {
 const AUDIO_STORAGE_KEY = 'c64_mafia_1986_audio_v2';
 const LEGACY_AUDIO_STORAGE_KEY = 'c64_mafia_1986_audio_v1';
 
+// Exakte Original-Partitur aus MAFIA 1986 v1.0 (3 Stimmen, c-Moll, 185ms-Takt)
+const CLASSIC_V1_BASS = [
+  130.8, 0, 130.8, 155.6, 174.6, 0, 164.8, 155.6,
+  130.8, 0, 116.5, 130.8, 98.0, 0, 123.5, 110.0,
+];
+const CLASSIC_V1_LEAD = [
+  261.6, 0, 311.1, 0, 392.0, 0, 369.9, 392.0,
+  349.2, 0, 311.1, 0, 293.7, 0, 0, 0,
+  261.6, 0, 311.1, 349.2, 392.0, 0, 466.2, 0,
+  415.3, 392.0, 349.2, 311.1, 293.7, 0, 246.9, 0,
+];
+const CLASSIC_V1_ARP = [523.3, 622.3, 784.0, 622.3];
+
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   sfxEnabled: true,
   musicEnabled: true,
   ambientEnabled: false,
+  classicMode: false,
   sfxVolume: 0.8,
   musicVolume: 0.55,
   ambientVolume: 0.45,
@@ -48,6 +63,7 @@ function loadAudioSettings(): AudioSettings {
         sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : DEFAULT_AUDIO_SETTINGS.sfxEnabled,
         musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : DEFAULT_AUDIO_SETTINGS.musicEnabled,
         ambientEnabled: typeof parsed.ambientEnabled === 'boolean' ? parsed.ambientEnabled : DEFAULT_AUDIO_SETTINGS.ambientEnabled,
+        classicMode: typeof parsed.classicMode === 'boolean' ? parsed.classicMode : DEFAULT_AUDIO_SETTINGS.classicMode,
         sfxVolume: typeof parsed.sfxVolume === 'number' ? clamp01(parsed.sfxVolume) : DEFAULT_AUDIO_SETTINGS.sfxVolume,
         musicVolume: typeof parsed.musicVolume === 'number' ? clamp01(parsed.musicVolume) : DEFAULT_AUDIO_SETTINGS.musicVolume,
         ambientVolume: typeof parsed.ambientVolume === 'number' ? clamp01(parsed.ambientVolume) : DEFAULT_AUDIO_SETTINGS.ambientVolume,
@@ -60,6 +76,7 @@ function loadAudioSettings(): AudioSettings {
         sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : DEFAULT_AUDIO_SETTINGS.sfxEnabled,
         musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : DEFAULT_AUDIO_SETTINGS.musicEnabled,
         ambientEnabled: false,
+        classicMode: false,
         sfxVolume: typeof parsed.sfxVolume === 'number' ? clamp01(parsed.sfxVolume) : DEFAULT_AUDIO_SETTINGS.sfxVolume,
         musicVolume: typeof parsed.musicVolume === 'number' ? clamp01(parsed.musicVolume) : DEFAULT_AUDIO_SETTINGS.musicVolume,
         ambientVolume: typeof parsed.ambientVolume === 'number' ? clamp01(parsed.ambientVolume) : DEFAULT_AUDIO_SETTINGS.ambientVolume,
@@ -96,6 +113,8 @@ class SidAudioEngine {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private sfxBus: GainNode | null = null;
+  private classicSfxGain: GainNode | null = null;
+  private classicMusicGain: GainNode | null = null;
   private musicVolumeGain: GainNode | null = null;
   private musicDuckGain: GainNode | null = null;
   private musicCrossfadeGain: GainNode | null = null;
@@ -112,6 +131,8 @@ class SidAudioEngine {
   private pendingSceneId: MusicSceneId | null = null;
   private currentAmbientKind: AmbientKind = 'rain';
   private schedulerTimer: number | null = null;
+  private classicTimer: number | null = null;
+  private classicStep = 0;
   private crossfadeTimeout: number | null = null;
   private nextNoteTime = 0;
   private step = 0;
@@ -213,14 +234,29 @@ class SidAudioEngine {
 
     // Ambient-Bus
     const ambientBus = ctx.createGain();
-    ambientBus.gain.value = this.settings.ambientEnabled
-      ? this.settings.ambientVolume * 0.36
-      : 0;
+    ambientBus.gain.value =
+      !this.settings.classicMode && this.settings.ambientEnabled
+        ? this.settings.ambientVolume * 0.36
+        : 0;
     ambientBus.connect(compressor);
+
+    // Rohe, ungefilterte Klassik-v1.0-Busse (direkt an masterGain ohne Kompressor/Filter/Echo)
+    const classicSfxGain = ctx.createGain();
+    classicSfxGain.gain.value = this.settings.sfxEnabled ? this.settings.sfxVolume : 0;
+    classicSfxGain.connect(masterGain);
+
+    const classicMusicGain = ctx.createGain();
+    classicMusicGain.gain.value =
+      this.settings.classicMode && this.settings.musicEnabled
+        ? this.settings.musicVolume * 1.15
+        : 0;
+    classicMusicGain.connect(masterGain);
 
     this.compressor = compressor;
     this.masterGain = masterGain;
     this.sfxBus = sfxBus;
+    this.classicSfxGain = classicSfxGain;
+    this.classicMusicGain = classicMusicGain;
     this.musicCrossfadeGain = musicCrossfadeGain;
     this.musicFilter = musicFilter;
     this.musicDuckGain = musicDuckGain;
@@ -300,6 +336,18 @@ class SidAudioEngine {
 
   private syncPlaybackState() {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.settings.classicMode) {
+      this.stopSequencer();
+      this.stopAmbient();
+      if (this.settings.musicEnabled) {
+        this.startClassicTheme();
+      } else {
+        this.stopClassicTheme();
+      }
+      return;
+    }
+
+    this.stopClassicTheme();
     if (this.settings.musicEnabled) {
       this.startSequencer();
     } else {
@@ -336,6 +384,10 @@ class SidAudioEngine {
     return this.settings.ambientEnabled;
   }
 
+  public isClassicMode() {
+    return this.settings.classicMode;
+  }
+
   public setSfxEnabled(enabled: boolean) {
     this.settings.sfxEnabled = enabled;
     saveAudioSettings(this.settings);
@@ -347,6 +399,14 @@ class SidAudioEngine {
     saveAudioSettings(this.settings);
     this.ensureContext();
     this.updateBusGains();
+    if (this.settings.classicMode) {
+      if (enabled) {
+        this.startClassicTheme();
+      } else {
+        this.stopClassicTheme();
+      }
+      return;
+    }
     if (enabled) {
       this.startSequencer();
     } else {
@@ -359,11 +419,19 @@ class SidAudioEngine {
     saveAudioSettings(this.settings);
     this.ensureContext();
     this.updateBusGains();
-    if (enabled && this.currentAmbientKind !== 'none') {
+    if (!this.settings.classicMode && enabled && this.currentAmbientKind !== 'none') {
       this.transitionAmbient(this.currentAmbientKind);
     } else {
       this.stopAmbient();
     }
+  }
+
+  public setClassicMode(enabled: boolean) {
+    this.settings.classicMode = enabled;
+    saveAudioSettings(this.settings);
+    this.ensureContext();
+    this.updateBusGains();
+    this.syncPlaybackState();
   }
 
   public setSfxVolume(vol: number) {
@@ -387,18 +455,31 @@ class SidAudioEngine {
   private updateBusGains() {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    const sfxVal = this.settings.sfxEnabled ? this.settings.sfxVolume : 0;
     if (this.sfxBus) {
       this.sfxBus.gain.cancelScheduledValues(now);
-      this.sfxBus.gain.setTargetAtTime(
-        this.settings.sfxEnabled ? this.settings.sfxVolume : 0,
-        now,
-        0.03
-      );
+      this.sfxBus.gain.setTargetAtTime(sfxVal, now, 0.03);
+    }
+    if (this.classicSfxGain) {
+      this.classicSfxGain.gain.cancelScheduledValues(now);
+      this.classicSfxGain.gain.setTargetAtTime(sfxVal, now, 0.03);
     }
     if (this.musicVolumeGain) {
       this.musicVolumeGain.gain.cancelScheduledValues(now);
       this.musicVolumeGain.gain.setTargetAtTime(
-        this.settings.musicEnabled ? this.settings.musicVolume * 0.42 : 0,
+        !this.settings.classicMode && this.settings.musicEnabled
+          ? this.settings.musicVolume * 0.42
+          : 0,
+        now,
+        0.04
+      );
+    }
+    if (this.classicMusicGain) {
+      this.classicMusicGain.gain.cancelScheduledValues(now);
+      this.classicMusicGain.gain.setTargetAtTime(
+        this.settings.classicMode && this.settings.musicEnabled
+          ? this.settings.musicVolume * 1.15
+          : 0,
         now,
         0.04
       );
@@ -406,7 +487,9 @@ class SidAudioEngine {
     if (this.ambientBus) {
       this.ambientBus.gain.cancelScheduledValues(now);
       this.ambientBus.gain.setTargetAtTime(
-        this.settings.ambientEnabled ? this.settings.ambientVolume * 0.36 : 0,
+        !this.settings.classicMode && this.settings.ambientEnabled
+          ? this.settings.ambientVolume * 0.36
+          : 0,
         now,
         0.06
       );
@@ -425,7 +508,12 @@ class SidAudioEngine {
 
     this.currentAmbientKind = targetAmbient;
 
-    if (ambientChanged && this.ctx && this.ctx.state === 'running') {
+    if (
+      ambientChanged &&
+      !this.settings.classicMode &&
+      this.ctx &&
+      this.ctx.state === 'running'
+    ) {
       if (this.settings.ambientEnabled && targetAmbient !== 'none') {
         this.transitionAmbient(targetAmbient);
       } else {
@@ -435,8 +523,9 @@ class SidAudioEngine {
 
     if (!sceneChanged) return;
 
-    // Wenn Audio noch nicht läuft, direkt umstellen ohne Verzögerung
+    // Wenn Klassik-Modus aktiv ist oder Audio noch nicht läuft, direkt still im Hintergrund merken
     if (
+      this.settings.classicMode ||
       !this.ctx ||
       this.ctx.state !== 'running' ||
       !this.settings.musicEnabled ||
@@ -497,10 +586,17 @@ class SidAudioEngine {
     }
   }
 
-  // --- Auto-Ducking bei lauten Soundeffekten ---
+  // --- Auto-Ducking bei lauten Soundeffekten (nur im modernen Modus) ---
 
   private duckMusic(targetFactor = 0.58, holdSec = 0.28) {
-    if (!this.ctx || !this.musicDuckGain || !this.settings.musicEnabled) return;
+    if (
+      this.settings.classicMode ||
+      !this.ctx ||
+      !this.musicDuckGain ||
+      !this.settings.musicEnabled
+    ) {
+      return;
+    }
     const now = this.ctx.currentTime;
     const g = this.musicDuckGain.gain;
     g.cancelScheduledValues(now);
@@ -509,15 +605,77 @@ class SidAudioEngine {
     g.linearRampToValueAtTime(1.0, now + holdSec + 0.32);
   }
 
+  // --- Original MAFIA 1986 v1.0 3-Stimmen SID-Chiptune (c-Moll, roh & ungefiltert) ---
+
+  private startClassicTheme() {
+    if (this.classicTimer !== null) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    this.classicStep = 0;
+    this.classicTimer = window.setInterval(() => {
+      if (!this.settings.classicMode || !this.settings.musicEnabled || this.isHidden) return;
+      if (!this.ctx || this.ctx.state !== 'running' || !this.classicMusicGain) return;
+
+      const s = this.classicStep;
+      const b = CLASSIC_V1_BASS[s % CLASSIC_V1_BASS.length];
+      if (b > 0) {
+        this.playClassicTone(b, 0.15, 'triangle', 0.05);
+      }
+      const l = CLASSIC_V1_LEAD[s % CLASSIC_V1_LEAD.length];
+      if (l > 0) {
+        this.playClassicTone(l, 0.17, 'square', 0.025);
+      }
+      if (s % 2 === 0) {
+        const a = CLASSIC_V1_ARP[(s / 2) % CLASSIC_V1_ARP.length];
+        this.playClassicTone(a, 0.055, 'sawtooth', 0.012);
+      }
+      this.classicStep = (this.classicStep + 1) % 32;
+    }, 185);
+  }
+
+  private playClassicTone(
+    freq: number,
+    duration: number,
+    type: OscillatorType,
+    volume: number
+  ) {
+    if (!this.ctx || !this.classicMusicGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(this.classicMusicGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.015);
+  }
+
+  private stopClassicTheme() {
+    if (this.classicTimer !== null) {
+      window.clearInterval(this.classicTimer);
+      this.classicTimer = null;
+    }
+  }
+
   // --- 4-Kanal Lookahead SID-Sequencer ---
 
   public startTheme() {
     this.ensureContext();
-    this.startSequencer();
+    if (this.settings.classicMode) {
+      this.startClassicTheme();
+    } else {
+      this.startSequencer();
+    }
   }
 
   public stopTheme() {
     this.stopSequencer();
+    this.stopClassicTheme();
   }
 
   private startSequencer() {
@@ -1079,7 +1237,7 @@ class SidAudioEngine {
     }
   }
 
-  // --- Interne SFX-Bausteine (über sfxBus geroutet) ---
+  // --- Interne SFX-Bausteine (Modern über sfxBus, Klassik v1.0 direkt & roh über classicSfxGain) ---
 
   private playTone(
     freq: number,
@@ -1091,7 +1249,8 @@ class SidAudioEngine {
   ) {
     if (!this.settings.sfxEnabled) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    const targetBus = this.settings.classicMode ? this.classicSfxGain : this.sfxBus;
+    if (!ctx || !targetBus) return;
 
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
@@ -1108,7 +1267,7 @@ class SidAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(targetBus);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -1116,7 +1275,8 @@ class SidAudioEngine {
   private playNoise(duration: number, volume = 0.12, delay = 0, filterFreq = 1400) {
     if (!this.settings.sfxEnabled) return;
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
+    const targetBus = this.settings.classicMode ? this.classicSfxGain : this.sfxBus;
+    if (!ctx || !targetBus) return;
 
     const sampleCount = Math.floor(ctx.sampleRate * duration);
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
@@ -1144,7 +1304,7 @@ class SidAudioEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.sfxBus);
+    gain.connect(targetBus);
     src.start(now);
     src.stop(now + duration + 0.02);
   }

@@ -174,4 +174,12 @@
     - `DEFAULT_AUDIO_SETTINGS.ambientEnabled` in `src/audio/sidAudio.ts` auf `false` gesetzt und saubere Migration auf `c64_mafia_1986_audio_v2` ergänzt (bestehende Musik-/SFX-Einstellungen bleiben erhalten).
     - `APP_VERSION` in `src/game/version.ts` auf `1.15` erhöht.
 
+## [2026-12-08] v1.16 — Klassik-Audio-Modus (Original Mafia v1.0)
+- **Anfrage:** Eine standardmäßig deaktivierte Einstellung ergänzen, die die originale Musik und Soundeffekte aus der Ursprungsversion Mafia 1.0 wiederherstellt.
+- **Umsetzung:**
+    - `classicMode` (Standard: `false`, persistiert in `localStorage`) in `src/audio/sidAudio.ts` ergänzt: spielt bei Aktivierung exakt die ungefilterte 3-stimmige c-Moll-Chiptune (185ms-Takt) aus v1.0 sowie rohe, direkte 8-Bit-SFX ohne Kompressor, Warmth-Filter, Echo, Auto-Ducking oder Umgebungsgeräusche.
+    - Neuer 40px-Schalter **„Klassik-Audio (v1.0)“** im Einstellungs-Popover (`src/App.tsx`) inkl. angepasster Track-Anzeige und automatischer Deaktivierung des Atmosphären-Layers im v1.0-Modus.
+    - `APP_VERSION` in `src/game/version.ts` auf `1.16` erhöht.
+
+
 

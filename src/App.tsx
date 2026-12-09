@@ -15,6 +15,7 @@ import {
   Flag,
   Monitor,
   Music,
+  Radio,
   Save,
   Settings,
   Trophy,
@@ -137,6 +138,7 @@ export default function App() {
   const [sfxOn, setSfxOn] = useState(initialAudio.sfxEnabled);
   const [musicOn, setMusicOn] = useState(initialAudio.musicEnabled);
   const [ambientOn, setAmbientOn] = useState(initialAudio.ambientEnabled);
+  const [classicAudioOn, setClassicAudioOn] = useState(initialAudio.classicMode);
   const [sfxVolume, setSfxVolume] = useState(initialAudio.sfxVolume);
   const [musicVolume, setMusicVolume] = useState(initialAudio.musicVolume);
   const [ambientVolume, setAmbientVolume] = useState(initialAudio.ambientVolume);
@@ -408,6 +410,14 @@ export default function App() {
     const next = !ambientOn;
     setAmbientOn(next);
     sidAudio.setAmbientEnabled(next);
+  };
+
+  const toggleClassicAudio = () => {
+    sidAudio.unlock();
+    const next = !classicAudioOn;
+    setClassicAudioOn(next);
+    sidAudio.setClassicMode(next);
+    if (sfxOn) sidAudio.keyClick();
   };
 
   const handleMusicVolume = (val: number) => {
@@ -1704,12 +1714,53 @@ export default function App() {
                       AUDIO &amp; BILD
                     </div>
                     <div className="font-term text-[11px] text-[#EDF171] truncate">
-                      ♪ {activeTrack.title}{' '}
-                      <span className="text-zinc-500">· {activeTrack.mood}</span>
+                      {classicAudioOn ? (
+                        <>
+                          ♪ Klassik-Theme{' '}
+                          <span className="text-zinc-500">· Mafia 1.0</span>
+                        </>
+                      ) : (
+                        <>
+                          ♪ {activeTrack.title}{' '}
+                          <span className="text-zinc-500">· {activeTrack.mood}</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  {/* SID-Musik (szenenadaptiv) */}
+                  {/* Klassik-Audio (Mafia 1.0 Original-Musik & SFX, standardmäßig AUS) */}
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={classicAudioOn}
+                    onClick={toggleClassicAudio}
+                    className="min-h-[40px] w-full px-2 py-1.5 flex items-center justify-between gap-2 text-left font-term text-xs bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Radio
+                        className={`w-4 h-4 shrink-0 ${
+                          classicAudioOn ? 'text-[#EDF171]' : 'text-zinc-500'
+                        }`}
+                      />
+                      <span className="flex flex-col leading-tight">
+                        <span className="text-zinc-200">Klassik-Audio (v1.0)</span>
+                        <span className="text-[10px] text-zinc-500">
+                          Original-Musik &amp; SFX
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold border shrink-0 ${
+                        classicAudioOn
+                          ? 'text-[#EDF171] border-[#EDF171]/40 bg-[#EDF171]/10'
+                          : 'text-zinc-500 border-zinc-700 bg-zinc-900'
+                      }`}
+                    >
+                      {classicAudioOn ? 'AN' : 'AUS'}
+                    </span>
+                  </button>
+
+                  {/* SID-Musik (szenenadaptiv bzw. Klassik v1.0) */}
                   <div className="bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5">
                     <button
                       type="button"
@@ -1753,35 +1804,40 @@ export default function App() {
                   </div>
 
                   {/* Atmosphäre / Umgebungsgeräusche */}
-                  <div className="bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5">
+                  <div
+                    className={`bg-zinc-950/80 border border-zinc-800 p-1.5 flex flex-col gap-1.5 ${
+                      classicAudioOn ? 'opacity-50' : ''
+                    }`}
+                  >
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={ambientOn}
+                      aria-checked={!classicAudioOn && ambientOn}
+                      disabled={classicAudioOn}
                       onClick={toggleAmbient}
-                      className="min-h-[40px] w-full px-1.5 py-1 flex items-center justify-between gap-2 text-left font-term text-xs hover:bg-zinc-900 cursor-pointer"
+                      className="min-h-[40px] w-full px-1.5 py-1 flex items-center justify-between gap-2 text-left font-term text-xs hover:bg-zinc-900 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <CloudRain
                           className={`w-4 h-4 shrink-0 ${
-                            ambientOn ? 'text-[#75CEC8]' : 'text-zinc-500'
+                            !classicAudioOn && ambientOn ? 'text-[#75CEC8]' : 'text-zinc-500'
                           }`}
                         />
                         <span className="flex flex-col leading-tight">
                           <span className="text-zinc-200">Atmosphäre</span>
                           <span className="text-[10px] text-zinc-500">
-                            Regen, Kneipe, Hafen
+                            {classicAudioOn ? 'Im v1.0-Modus inaktiv' : 'Regen, Kneipe, Hafen'}
                           </span>
                         </span>
                       </span>
                       <span
                         className={`px-1.5 py-0.5 text-[10px] font-bold border shrink-0 ${
-                          ambientOn
+                          !classicAudioOn && ambientOn
                             ? 'text-[#75CEC8] border-[#75CEC8]/40 bg-[#75CEC8]/10'
                             : 'text-zinc-500 border-zinc-700 bg-zinc-900'
                         }`}
                       >
-                        {ambientOn ? 'AN' : 'AUS'}
+                        {!classicAudioOn && ambientOn ? 'AN' : 'AUS'}
                       </span>
                     </button>
                     <label className="px-1.5 pb-0.5 flex items-center gap-2 font-term text-[11px] text-zinc-400">
@@ -1789,10 +1845,11 @@ export default function App() {
                         type="range"
                         min={0}
                         max={100}
+                        disabled={classicAudioOn}
                         value={Math.round(ambientVolume * 100)}
                         onChange={(e) => handleAmbientVolume(Number(e.target.value) / 100)}
                         aria-label="Atmosphäre Lautstärke"
-                        className="w-full h-1.5 accent-[#75CEC8] cursor-pointer"
+                        className="w-full h-1.5 accent-[#75CEC8] disabled:cursor-not-allowed cursor-pointer"
                       />
                       <span className="w-8 text-right tabular-nums text-zinc-300">
                         {Math.round(ambientVolume * 100)}%
@@ -2040,10 +2097,21 @@ export default function App() {
                         }}
                         title="Audio- & Atmosphären-Einstellungen öffnen"
                         className={`text-[11px] hover:underline cursor-pointer whitespace-nowrap ${
-                          musicOn || ambientOn ? 'text-zinc-400 hover:text-[#EDF171]' : 'text-zinc-600 hover:text-zinc-400'
+                          musicOn || (!classicAudioOn && ambientOn)
+                            ? 'text-zinc-400 hover:text-[#EDF171]'
+                            : 'text-zinc-600 hover:text-zinc-400'
                         }`}
                       >
-                        ♪ {musicOn ? activeTrack.title : ambientOn ? `Atmosphäre (${activeTrack.mood})` : 'Audio aus'}
+                        ♪{' '}
+                        {classicAudioOn
+                          ? musicOn
+                            ? 'Klassik-Theme (v1.0)'
+                            : 'Klassik-SFX (v1.0)'
+                          : musicOn
+                          ? activeTrack.title
+                          : ambientOn
+                          ? `Atmosphäre (${activeTrack.mood})`
+                          : 'Audio aus'}
                       </button>
                       <span className="text-[#EDF171] font-semibold">
                         {gameState.worldEffect.effectBadge}
